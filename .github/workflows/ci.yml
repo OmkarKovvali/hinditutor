@@ -20,8 +20,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install ffmpeg (for audio normalization tests)
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Ensure ffmpeg is installed (for audio normalization tests)
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y --fix-missing ffmpeg)
 
       - name: Install dependencies (fresh Linux optional binaries)
         run: rm -f package-lock.json && npm install --no-audit --no-fund --no-package-lock
