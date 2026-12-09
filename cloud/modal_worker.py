@@ -99,8 +99,8 @@ def run_ticket(
     branch = f"agent/{slug}"
     _run(["git", "checkout", "-b", branch], cwd=workdir)
 
-    # Install deps upfront so the agent and verify gate are fast
-    install = _run(["npm", "ci"], cwd=workdir)
+    # Install deps upfront (use npm install so Linux x64 optional binaries like lightningcss resolve cleanly)
+    install = _run(["npm", "install", "--no-audit", "--no-fund"], cwd=workdir)
     if install.returncode != 0:
         raise RuntimeError(f"npm ci failed: {install.stderr[:400]}")
 
