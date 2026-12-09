@@ -6,5 +6,7 @@ __pycache__/
 .env.local
 .env.*.local
 data/
+test-results/
+playwright-report/
 .DS_Store
 *.log
