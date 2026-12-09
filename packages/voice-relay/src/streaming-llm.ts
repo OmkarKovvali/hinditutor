@@ -102,7 +102,7 @@ export async function* streamTutorReply(params: {
       signal,
       body: JSON.stringify({
         model: "claude-haiku-5-5",
-        max_tokens: 360,
+        max_tokens: 900,
         stream: true,
         system: systemPrompt,
         messages: history,
