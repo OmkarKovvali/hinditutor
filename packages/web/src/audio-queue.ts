@@ -2,8 +2,8 @@
  * Gapless Web Audio API player for streaming Sarvam Bulbul WS `linear16` PCM chunks
  * (plus WAV/MP3 fallback via decodeAudioData).
  *
- * Call `.unlock()` synchronously inside the user's "Start Call" click/Spacebar gesture
- * so Chrome/Safari autoplay policies never mute playback.
+ * Awaits `ctx.resume()` before scheduling every buffer so macOS audio route switches
+ * (e.g. after getUserMedia activates the mic / AirPods HFP) never leave playback muted.
  */
 export class StreamingAudioQueue {
   private ctx: AudioContext | null = null;
@@ -17,25 +17,55 @@ export class StreamingAudioQueue {
     this.onPlaybackChange = onPlaybackChange;
   }
 
-  unlock(): void {
-    if (!this.ctx) {
+  async unlock(): Promise<AudioContext> {
+    if (!this.ctx || this.ctx.state === "closed") {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext })
           .webkitAudioContext;
       this.ctx = new AudioCtx();
     }
-    if (this.ctx.state === "suspended") {
-      void this.ctx.resume();
+    if (this.ctx.state !== "running") {
+      try {
+        await this.ctx.resume();
+      } catch {
+        // ignore if called outside user gesture
+      }
     }
+    return this.ctx;
+  }
+
+  /** Play a short pleasant chime to verify speakers & AudioContext are unlocked. */
+  async playTestChime(): Promise<string> {
+    const ctx = await this.unlock();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(523.25, ctx.currentTime); // C5
+    osc.frequency.exponentialRampToValueAtTime(659.25, ctx.currentTime + 0.14); // E5
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.26);
+    return ctx.state;
   }
 
   enqueue(audioBase64: string, mimeType: string): void {
-    this.unlock();
-    const ctx = this.ctx;
-    if (!ctx) return;
-
     const gen = this.generation;
+    void this.enqueueAsync(audioBase64, mimeType, gen);
+  }
+
+  private async enqueueAsync(
+    audioBase64: string,
+    mimeType: string,
+    gen: number
+  ): Promise<void> {
+    const ctx = await this.unlock();
+    if (gen !== this.generation) return;
+
     const bytes = base64ToUint8Array(audioBase64);
 
     if (mimeType.startsWith("audio/pcm")) {
@@ -54,22 +84,20 @@ export class StreamingAudioQueue {
       for (let i = 0; i < sampleCount; i++) {
         channel[i] = view.getInt16(i * 2, true) / 32768;
       }
-      this.scheduleBuffer(buffer, gen);
+      this.scheduleBuffer(ctx, buffer, gen);
       return;
     }
 
     // Fallback for standalone WAV / MP3 chunks (e.g. REST fallback)
     const copy = new Uint8Array(bytes).buffer;
-    void ctx
-      .decodeAudioData(copy)
-      .then((buffer) => {
-        if (gen === this.generation) {
-          this.scheduleBuffer(buffer, gen);
-        }
-      })
-      .catch(() => {
-        // ignore undecodable chunk
-      });
+    try {
+      const buffer = await ctx.decodeAudioData(copy);
+      if (gen === this.generation) {
+        this.scheduleBuffer(ctx, buffer, gen);
+      }
+    } catch {
+      // ignore undecodable chunk
+    }
   }
 
   stopAndClear(): void {
@@ -95,20 +123,19 @@ export class StreamingAudioQueue {
     return this.playing;
   }
 
-  private scheduleBuffer(buffer: AudioBuffer, gen: number): void {
-    const ctx = this.ctx;
-    if (!ctx || gen !== this.generation) return;
-
-    if (ctx.state === "suspended") {
-      void ctx.resume();
-    }
+  private scheduleBuffer(
+    ctx: AudioContext,
+    buffer: AudioBuffer,
+    gen: number
+  ): void {
+    if (gen !== this.generation) return;
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(ctx.destination);
 
     const now = ctx.currentTime;
-    const startAt = Math.max(now + 0.02, this.nextStartTime);
+    const startAt = Math.max(now + 0.025, this.nextStartTime);
     this.nextStartTime = startAt + buffer.duration;
 
     this.activeSources.add(src);
