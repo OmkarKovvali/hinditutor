@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   CallBrief,
@@ -12,10 +14,42 @@ import { transcribeWithSarvam } from "./sarvam-stt.js";
 import { BulbulWsSession } from "./sarvam-tts-ws.js";
 import {
   appendSessionTurn,
+  listSessions,
   loadCallBrief,
   readSessionTurns,
+  saveCallBrief,
 } from "./session-store.js";
 import { LlmMessage, streamTutorReply } from "./streaming-llm.js";
+
+const WEB_DIST_DIR = path.resolve(process.cwd(), "../web/dist");
+
+const MIME_BY_EXT: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".json": "application/json; charset=utf-8",
+};
+
+async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  return raw ? JSON.parse(raw) : {};
+}
+
+function sendJson(
+  res: http.ServerResponse,
+  status: number,
+  payload: unknown
+): void {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(payload));
+}
 
 function sendEvent(ws: WebSocket, evt: RelayToClientEvent): void {
   if (ws.readyState === WebSocket.OPEN) {
@@ -28,21 +62,97 @@ function makeSessionId(): string {
   return `call-${stamp}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  if (req.url === "/health") {
-    const brief = loadCallBrief();
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        ok: true,
-        sarvamConfigured: Boolean(process.env.SARVAM_API_KEY),
-        briefTitle: brief.title,
-        speaker: brief.speaker,
-      })
-    );
+  res.setHeader("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204);
+    res.end();
     return;
   }
+
+  const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+
+  if (url.pathname === "/health") {
+    const brief = loadCallBrief();
+    sendJson(res, 200, {
+      ok: true,
+      sarvamConfigured: Boolean(process.env.SARVAM_API_KEY),
+      briefTitle: brief.title,
+      speaker: brief.speaker,
+      llmProvider: brief.llmProvider,
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/brief") {
+    if (req.method === "GET") {
+      sendJson(res, 200, loadCallBrief());
+      return;
+    }
+    if (req.method === "PUT") {
+      try {
+        const patch = (await readJsonBody(req)) as Partial<CallBrief>;
+        const updated = saveCallBrief(patch);
+        sendJson(res, 200, { updated });
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : "Invalid brief payload",
+        });
+      }
+      return;
+    }
+  }
+
+  if (url.pathname === "/api/sessions" && req.method === "GET") {
+    const limit = Number(url.searchParams.get("limit")) || 10;
+    sendJson(res, 200, { sessions: listSessions(limit) });
+    return;
+  }
+
+  if (url.pathname === "/api/sessions/latest" && req.method === "GET") {
+    const sessionId = url.searchParams.get("sessionId");
+    const maxTurns = Number(url.searchParams.get("maxTurns")) || 40;
+    const targetId = sessionId || listSessions(1)[0]?.sessionId;
+    if (!targetId) {
+      sendJson(res, 200, {
+        found: false,
+        message: "No Hindi voice practice sessions recorded yet.",
+      });
+      return;
+    }
+    const detail = readSessionTurns(targetId);
+    sendJson(res, 200, {
+      found: detail.turns.length > 0,
+      sessionId: targetId,
+      briefTitle: detail.briefTitle,
+      startedAt: detail.startedAt,
+      totalTurns: detail.turns.length,
+      turns: detail.turns.slice(-maxTurns),
+    });
+    return;
+  }
+
+  // Serve built single-screen Voice Orb static assets on the same port (for EC2 + Tailscale)
+  if (req.method === "GET" && fs.existsSync(WEB_DIST_DIR)) {
+    const requested = url.pathname === "/" ? "/index.html" : url.pathname;
+    const safePath = path.normalize(requested).replace(/^(\.\.(\/|\\|$))+/, "");
+    let filePath = path.join(WEB_DIST_DIR, safePath);
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      filePath = path.join(WEB_DIST_DIR, "index.html");
+    }
+    if (fs.existsSync(filePath)) {
+      const ext = path.extname(filePath);
+      res.writeHead(200, {
+        "Content-Type": MIME_BY_EXT[ext] || "application/octet-stream",
+      });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
+  }
+
   res.writeHead(404);
   res.end("Not found");
 });

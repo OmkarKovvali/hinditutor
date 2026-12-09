@@ -10,6 +10,25 @@ import {
   setCallBrief,
 } from "./data-io.js";
 
+const REMOTE_URL = (process.env.HINDITUTOR_REMOTE_URL || "").replace(/\/+$/, "");
+
+async function remoteJson<T>(
+  pathName: string,
+  init?: RequestInit
+): Promise<T> {
+  const res = await fetch(`${REMOTE_URL}${pathName}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Remote Vaani error (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  }
+  return (await res.json()) as T;
+}
+
 const server = new McpServer({
   name: "hinditutor",
   version: "2.0.0",
@@ -32,6 +51,16 @@ server.tool(
       .describe("Maximum recent turns to return (default 40)."),
   },
   async ({ sessionId, maxTurns }) => {
+    const limit = maxTurns ?? 40;
+    if (REMOTE_URL) {
+      const qs = new URLSearchParams({ maxTurns: String(limit) });
+      if (sessionId) qs.set("sessionId", sessionId);
+      const payload = await remoteJson<unknown>(`/api/sessions/latest?${qs}`);
+      return {
+        content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+      };
+    }
+
     const session = sessionId
       ? readSession(sessionId)
       : getLatestSession();
@@ -50,7 +79,6 @@ server.tool(
       };
     }
 
-    const limit = maxTurns ?? 40;
     return {
       content: [
         {
@@ -80,6 +108,14 @@ server.tool(
     limit: z.number().int().min(1).max(50).optional(),
   },
   async ({ limit }) => {
+    if (REMOTE_URL) {
+      const payload = await remoteJson<unknown>(
+        `/api/sessions?limit=${limit ?? 10}`
+      );
+      return {
+        content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+      };
+    }
     const sessions = listSessions(limit ?? 10);
     return {
       content: [
@@ -97,7 +133,9 @@ server.tool(
   "Read the current CallBrief that steers the Vaani voice call mouthpiece.",
   {},
   async () => {
-    const brief = getCallBrief();
+    const brief = REMOTE_URL
+      ? await remoteJson<unknown>("/api/brief")
+      : getCallBrief();
     return {
       content: [{ type: "text", text: JSON.stringify(brief, null, 2) }],
     };
@@ -125,12 +163,17 @@ server.tool(
     const cleanPatch = Object.fromEntries(
       Object.entries(patch).filter(([, v]) => v !== undefined)
     );
-    const updated = setCallBrief(cleanPatch);
+    const result = REMOTE_URL
+      ? await remoteJson<unknown>("/api/brief", {
+          method: "PUT",
+          body: JSON.stringify(cleanPatch),
+        })
+      : { updated: setCallBrief(cleanPatch) };
     return {
       content: [
         {
           type: "text",
-          text: JSON.stringify({ updated }, null, 2),
+          text: JSON.stringify(result, null, 2),
         },
       ],
     };

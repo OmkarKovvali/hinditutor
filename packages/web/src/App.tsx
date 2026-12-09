@@ -3,7 +3,6 @@ import {
   CallBrief,
   ClientToRelayEvent,
   RelayToClientEventSchema,
-  VOICE_RELAY_PORT,
 } from "@hinditutor/contracts";
 import {
   Captions,
@@ -18,7 +17,10 @@ import { StreamingAudioQueue } from "./audio-queue";
 
 type CallState = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
 
-const RELAY_URL = `ws://localhost:${VOICE_RELAY_PORT}`;
+function getRelayUrl(): string {
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}/ws`;
+}
 
 async function blobToBase64(blob: Blob): Promise<string> {
   const buf = await blob.arrayBuffer();
@@ -235,7 +237,8 @@ export function App() {
     setLatencyMs(null);
 
     try {
-      const ws = new WebSocket(RELAY_URL);
+      const relayUrl = getRelayUrl();
+      const ws = new WebSocket(relayUrl);
       wsRef.current = ws;
 
       ws.onopen = async () => {
@@ -290,7 +293,7 @@ export function App() {
 
       ws.onerror = () => {
         setError(
-          `Cannot reach voice relay on ${RELAY_URL}. Make sure "npm run dev" is running.`
+          `Cannot reach voice relay at ${getRelayUrl()}. Make sure the server is running.`
         );
       };
 
