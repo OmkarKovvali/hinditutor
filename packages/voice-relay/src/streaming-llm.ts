@@ -101,9 +101,8 @@ export async function* streamTutorReply(params: {
       },
       signal,
       body: JSON.stringify({
-        model: "claude-sonnet-4-20250514",
+        model: "claude-haiku-5-5",
         max_tokens: 360,
-        temperature: 0.7,
         stream: true,
         system: systemPrompt,
         messages: history,
