@@ -19,13 +19,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
 
       - name: Install ffmpeg (for audio normalization tests)
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
+      - name: Install dependencies (fresh Linux optional binaries)
+        run: rm -f package-lock.json && npm install --no-audit --no-fund --no-package-lock
 
       - name: Run full verification harness
         run: npm run verify
