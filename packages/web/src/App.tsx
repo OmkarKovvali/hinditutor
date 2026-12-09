@@ -34,6 +34,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
 export function App() {
   const [inCall, setInCall] = useState(false);
   const [callState, setCallState] = useState<CallState>("idle");
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [brief, setBrief] = useState<CallBrief | null>(null);
   const [sessionId, setSessionId] = useState<string>("");
   const [caption, setCaption] = useState<string>("");
@@ -56,11 +57,11 @@ export function App() {
   const speakingRef = useRef(false);
   const speechActiveRef = useRef(false);
   const silenceSinceRef = useRef<number | null>(null);
-  const bargeInFramesRef = useRef(0);
 
   useEffect(() => {
     audioQueueRef.current = new StreamingAudioQueue((playing) => {
       speakingRef.current = playing;
+      setIsAudioPlaying(playing);
     });
     return () => {
       audioQueueRef.current?.stopAndClear();
@@ -174,25 +175,19 @@ export function App() {
       const now = Date.now();
       const isLoud = rms > 0.032;
 
-      // Instant barge-in: if user speaks clearly for ~120ms while Vaani is speaking, cut off immediately
+      // Pause mic VAD while Vaani is actively playing so speaker echo never self-cancels audio.
+      // User can tap the green orb anytime to interrupt immediately.
       if (speakingRef.current) {
-        if (rms > 0.055) {
-          bargeInFramesRef.current += 1;
-          if (bargeInFramesRef.current >= 6) {
-            bargeInFramesRef.current = 0;
-            audioQueueRef.current?.stopAndClear();
-            sendRelay({ type: "barge_in" });
-            if (!speechActiveRef.current) {
-              speechActiveRef.current = true;
-              silenceSinceRef.current = null;
-              startUtteranceRecorder(stream);
-            }
+        if (speechActiveRef.current) {
+          speechActiveRef.current = false;
+          silenceSinceRef.current = null;
+          if (recorderRef.current && recorderRef.current.state === "recording") {
+            recorderRef.current.ondataavailable = null;
+            recorderRef.current.onstop = null;
+            recorderRef.current.stop();
           }
-        } else {
-          bargeInFramesRef.current = 0;
         }
       } else {
-        bargeInFramesRef.current = 0;
         if (isLoud) {
           silenceSinceRef.current = null;
           if (!speechActiveRef.current) {
@@ -249,6 +244,8 @@ export function App() {
         sendRelay({ type: "start_call" });
         try {
           await startMicPipeline();
+          // Re-verify AudioContext is running after macOS getUserMedia route switch
+          await audioQueueRef.current?.unlock();
         } catch (err) {
           setError(
             err instanceof Error
@@ -341,22 +338,37 @@ export function App() {
     sendRelay({ type: "user_text", text: cleaned });
   };
 
+  const effectiveState: CallState = isAudioPlaying ? "speaking" : callState;
+
   const orbScale =
-    callState === "listening"
+    effectiveState === "listening"
       ? 1 + volume * 0.24
-      : callState === "speaking"
+      : effectiveState === "speaking"
       ? 1.06
       : 1;
 
   const statusLabel = !inCall
     ? "Tap the orb or press Space to talk"
-    : callState === "transcribing"
+    : effectiveState === "transcribing"
     ? "Hearing you…"
-    : callState === "thinking"
+    : effectiveState === "thinking"
     ? "Thinking…"
-    : callState === "speaking"
-    ? "Vaani is speaking — interrupt anytime"
+    : effectiveState === "speaking"
+    ? "Vaani is speaking — tap orb to interrupt"
     : "Listening — speak Hindi or ask in English";
+
+  const handleOrbClick = () => {
+    if (!inCall) {
+      void startCall();
+      return;
+    }
+    if (isAudioPlaying) {
+      audioQueueRef.current?.stopAndClear();
+      sendRelay({ type: "barge_in" });
+      return;
+    }
+    endCall();
+  };
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-between bg-[#FAF7F2] px-6 py-6 text-[#1C1917]">
@@ -382,6 +394,15 @@ export function App() {
               {latencyMs} ms
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => void audioQueueRef.current?.playTestChime()}
+            className="inline-flex items-center gap-1 rounded-full border border-[#E7DFD3] bg-white px-2.5 py-1 text-xs font-medium text-[#57534E] hover:bg-[#F5EFE6]"
+            title="Play a short chime to verify speakers are unlocked"
+          >
+            <Volume2 className="h-3.5 w-3.5" />
+            <span>Test</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowCaptions((c) => !c)}
@@ -410,12 +431,18 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => (inCall ? endCall() : void startCall())}
-            aria-label={inCall ? "End Hindi voice call" : "Start Hindi voice call"}
+            onClick={handleOrbClick}
+            aria-label={
+              !inCall
+                ? "Start Hindi voice call"
+                : effectiveState === "speaking"
+                ? "Interrupt Vaani"
+                : "End Hindi voice call"
+            }
             className={`relative flex h-44 w-44 items-center justify-center rounded-full shadow-xl transition-all duration-200 active:scale-95 ${
               !inCall
                 ? "animate-orb-breathe bg-gradient-to-br from-[#E26D47] to-[#C24523] text-white hover:shadow-2xl"
-                : callState === "speaking"
+                : effectiveState === "speaking"
                 ? "bg-gradient-to-br from-[#2D6A4F] to-[#1B4332] text-white"
                 : "bg-gradient-to-br from-[#D95D39] to-[#B43E1D] text-white"
             }`}
@@ -423,7 +450,7 @@ export function App() {
           >
             {!inCall ? (
               <Phone className="h-12 w-12" />
-            ) : callState === "speaking" ? (
+            ) : effectiveState === "speaking" ? (
               <Volume2 className="h-12 w-12 animate-pulse" />
             ) : (
               <Mic className="h-12 w-12" />
