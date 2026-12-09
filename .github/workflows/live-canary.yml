@@ -1,0 +1,70 @@
+name: Live Sarvam Canary
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly Monday 14:00 UTC canary to catch upstream Sarvam API/model changes
+    - cron: "0 14 * * 1"
+
+jobs:
+  canary:
+    name: Live Sarvam TTS + STT Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Live Sarvam Bulbul TTS + Saaras STT check
+        env:
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: |
+          if [ -z "$SARVAM_API_KEY" ]; then
+            echo "SARVAM_API_KEY secret not configured — skipping canary."
+            exit 0
+          fi
+          node -e '
+            async function run() {
+              const key = process.env.SARVAM_API_KEY;
+              const ttsRes = await fetch("https://api.sarvam.ai/text-to-speech", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "api-subscription-key": key },
+                body: JSON.stringify({
+                  text: "नमस्ते, आज हिंदी की प्रैक्टिस शुरू करते हैं।",
+                  target_language_code: "hi-IN",
+                  model: "bulbul:v3",
+                  speaker: "priya",
+                  pace: 0.95
+                })
+              });
+              if (!ttsRes.ok) throw new Error("TTS failed: " + ttsRes.status + " " + await ttsRes.text());
+              const tts = await ttsRes.json();
+              const wav = Buffer.from(tts.audios[0], "base64");
+              console.log("✓ Bulbul v3 TTS OK, bytes:", wav.length);
+
+              const fd = new FormData();
+              fd.append("file", new Blob([wav], { type: "audio/wav" }), "canary.wav");
+              fd.append("model", "saaras:v4");
+              fd.append("language_code", "unknown");
+              fd.append("mode", "codemix");
+              const sttRes = await fetch("https://api.sarvam.ai/speech-to-text", {
+                method: "POST",
+                headers: { "api-subscription-key": key },
+                body: fd
+              });
+              if (!sttRes.ok) throw new Error("STT failed: " + sttRes.status + " " + await sttRes.text());
+              const stt = await sttRes.json();
+              console.log("✓ Saaras v4 STT OK, transcript:", stt.transcript);
+            }
+            run().catch((e) => { console.error(e); process.exit(1); });
+          '
