@@ -1,25 +1,23 @@
 {
   "name": "hinditutor",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
-  },
-  "dependencies": {
-    "lucide-react": "^0.511.0",
-    "next": "^15.3.3",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "dev": "concurrently -k -n relay,web -c cyan,magenta \"npm run dev --workspace=@hinditutor/voice-relay\" \"npm run dev --workspace=@hinditutor/web\"",
+    "mcp": "npm run start --workspace=@hinditutor/mcp",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "build": "npm run build --workspaces --if-present",
+    "verify": "npm run check:boundaries && npm run typecheck && npm run test && npm run build"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.1.8",
-    "@types/node": "^22.15.29",
-    "@types/react": "^19.1.6",
-    "@types/react-dom": "^19.1.5",
-    "tailwindcss": "^4.1.8",
-    "typescript": "^5.8.3"
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
   }
 }
