@@ -232,6 +232,8 @@ export function App() {
   }, [sendRelay, stopMicPipeline]);
 
   const startCall = useCallback(async () => {
+    // Unlock Web Audio playback synchronously inside the user gesture
+    audioQueueRef.current?.unlock();
     setError(null);
     setCaption("");
     setUserLine("");

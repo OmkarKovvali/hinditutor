@@ -70,7 +70,8 @@ export class BulbulWsSession {
             data: {
               target_language_code: "hi-IN",
               speaker: this.opts.speaker,
-              output_audio_codec: "mp3",
+              output_audio_codec: "linear16",
+              speech_sample_rate: 24000,
               min_buffer_size: 30,
               pace: Math.min(2.0, Math.max(0.5, this.opts.pace)),
             },
@@ -87,7 +88,7 @@ export class BulbulWsSession {
             data?: { audio?: string; event_type?: string; message?: string };
           };
           if (msg.type === "audio" && msg.data?.audio) {
-            this.opts.onAudioChunk(msg.data.audio, "audio/mpeg");
+            this.opts.onAudioChunk(msg.data.audio, "audio/pcm;rate=24000");
           } else if (msg.type === "event" && msg.data?.event_type === "final") {
             this.finish();
           } else if (msg.type === "error") {
