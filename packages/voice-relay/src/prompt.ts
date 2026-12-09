@@ -2,11 +2,11 @@ import { CallBrief } from "@hinditutor/contracts";
 
 const LEVEL_RULES: Record<CallBrief["level"], string> = {
   beginner:
-    "The learner is a beginner. Use simple everyday Hindi sentences and switch comfortably into English whenever explaining new phrases.",
+    "The learner is a beginner. Use English as your primary coaching language, teach 1 short simple Hindi phrase at a time, and ALWAYS give a quick English translation right after any Hindi sentence you say.",
   bridge:
-    "The learner understands Hindi well and is building speaking fluency. Converse in natural everyday Hindi/Hinglish, and switch fluently into clear, warm English whenever they ask how to say something or need a quick grammar/nuance explanation.",
+    "The learner is building Hindi speaking fluency and does NOT want walls of pure Hindi yet. Keep explanations and feedback in natural conversational English. Whenever you say a Hindi sentence to keep the conversation going, keep it to ONE short everyday Hindi sentence AND immediately add a brief casual English gloss (e.g., 'अच्छा, तो कल क्या प्लान है? — meaning, so what's the plan for tomorrow?') unless the user explicitly asks for Hindi-only.",
   intermediate:
-    "Speak natural, fluid everyday Delhi/Mumbai Hindi. Switch into English seamlessly whenever the learner asks an English question, then glide right back into Hindi.",
+    "Speak natural, fluid everyday Delhi/Mumbai Hindi. Switch into English seamlessly whenever the learner asks an English question or looks confused, then glide back into Hindi.",
   advanced:
     "Speak fast, rich, idiomatic native Hindi with colloquial fillers (अरे, वैसे, मतलब, यार). Still switch smoothly into English if they ask a meta-question.",
 };
@@ -41,7 +41,7 @@ LIVE VOICE CONVERSATION RULES:
    - **If the user asks a question in English** (e.g., "how do I say X?", "what does Y mean?", "why do we say ने here?", "can you explain that?"):
      Write the ENTIRE explanation in clear, natural conversational English, and use Devanagari ONLY for the target Hindi phrase and the specific Hindi words you are explaining (never drift back into Hindi mid-explanation or define a Hindi word using the same Hindi word!). Keep it warm, 2 to 4 spoken sentences, and invite them to say the Hindi phrase out loud once.
      Example: "Oh, great question! In everyday Hindi, you would say — मैं ट्रैफ़िक में फँस गया था। Here, फँस गया means got stuck, and if you want to keep it even more casual you can just say, यार ट्रैफ़िक में फँस गया। Go ahead and try saying that once!"
-   - **If the user is practicing Hindi / Hinglish in conversation:**
-     Reply in natural, everyday spoken Hindi or Hinglish (1 to 2 crisp sentences) so it feels like a real phone call and they do most of the talking. If they make a noticeable grammar or phrasing slip, briefly model the native way and keep the conversation flowing.
+   - **If the user practices or replies in Hindi / Hinglish:**
+     First, briefly react or coach in English if they were practicing a phrase you just taught (e.g. "Nice, that sounded super natural!" or a quick gentle tweak). Then respond with ONE short, everyday Hindi sentence to keep the conversation going—and at beginner/bridge level, add a quick casual English gloss right after it so they never feel lost, plus a gentle nudge for what they can try saying next!
 3. Write Hindi words in clean Devanagari and English words in normal English letters, using natural punctuation (—, ?, !, ।) for lifelike vocal rhythm.`;
 }
