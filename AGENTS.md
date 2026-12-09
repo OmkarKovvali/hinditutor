@@ -20,5 +20,5 @@ Do NOT add scenario pickers, phrasebook sidebars, chat history UIs, or `localSto
 ## Rules Learned From Real APIs (Do Not Break)
 - Sarvam Chat: use `sarvam-105b-conversations` (NOT `sarvam-m` [deprecated] and NOT `sarvam-105b` [reasoning model that exhausts tokens]).
 - Sarvam STT: use `saaras:v4` with `language_code: "unknown"` and `mode: "codemix"` so English meta-questions ("how do I say X?") and Hindi/Hinglish both transcribe cleanly. Always normalize browser `audio/webm;codecs=opus` to 16kHz mono `audio/wav` via `toSarvamWav()` before uploading (Sarvam STT rejects `audio/webm; codecs=opus`).
-- Sarvam TTS WS: send `config` first, then `text` chunks, then `flush`. Always support clean barge-in abort + REST fallback.
+- Sarvam TTS WS: send `config` first with `output_audio_codec: "linear16"` and `speech_sample_rate: 24000` (NOT `mp3`, because Bulbul WS splits MP3 mid-frame and breaks per-chunk `new Audio()`), then `text` chunks, then `flush`. Always unlock Web `AudioContext` on user gesture and support clean barge-in abort + REST fallback.
 - Secrets: read `SARVAM_API_KEY` from `.env.local`; never hardcode, print, or commit keys.
