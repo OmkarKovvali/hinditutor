@@ -16,6 +16,12 @@ Do NOT add scenario pickers, phrasebook sidebars, chat history UIs, or `localSto
 - `npm run dev` — Start streaming voice relay (`:3001`) + minimal web orb (`:3000`).
 - `npm run mcp` — Start stdio MCP server.
 - `npm run verify` — **Required gate before any commit:** import boundaries + strict `tsc --noEmit` + `vitest` + `web` build.
+- `npm run test:e2e` — Playwright E2E (Voice Orb + Testing Canvas PCM fixture).
+
+## Test-Driven Development (TDD — Mandatory)
+1. For every new feature or bug fix, **write a failing Vitest or Playwright test FIRST** (Red).
+2. Implement the smallest clean change until `npm run verify && npm run test:e2e` pass (Green).
+3. **Never weaken, skip, or delete an existing test** to force CI green. If a contract intentionally changes, explain why in the PR.
 
 ## Rules Learned From Real APIs (Do Not Break)
 - Sarvam Chat: use `sarvam-105b-conversations` (NOT `sarvam-m` [deprecated] and NOT `sarvam-105b` [reasoning model that exhausts tokens]).
