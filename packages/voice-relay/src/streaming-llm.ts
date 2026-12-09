@@ -71,7 +71,7 @@ export async function* streamTutorReply(params: {
           role: m.role === "assistant" ? "model" : "user",
           parts: [{ text: m.content }],
         })),
-        generationConfig: { temperature: 0.7, maxOutputTokens: 220 },
+        generationConfig: { temperature: 0.7, maxOutputTokens: 360 },
       }),
     });
 
@@ -102,7 +102,7 @@ export async function* streamTutorReply(params: {
       signal,
       body: JSON.stringify({
         model: "claude-sonnet-4-20250514",
-        max_tokens: 220,
+        max_tokens: 360,
         temperature: 0.7,
         stream: true,
         system: systemPrompt,
@@ -146,7 +146,7 @@ export async function* streamTutorReply(params: {
     body: JSON.stringify({
       model: isOpenAi ? "gpt-4o-mini" : "sarvam-105b-conversations",
       temperature: 0.65,
-      max_tokens: 220,
+      max_tokens: 360,
       stream: true,
       messages: [
         { role: "system", content: systemPrompt },
