@@ -99,8 +99,10 @@ def run_ticket(
     branch = f"agent/{slug}"
     _run(["git", "checkout", "-b", branch], cwd=workdir)
 
-    # Install deps upfront (use npm install so Linux x64 optional binaries like lightningcss resolve cleanly)
-    install = _run(["npm", "install", "--no-audit", "--no-fund"], cwd=workdir)
+    # Install deps upfront (resolve fresh Linux x64 optional binaries like lightningcss cleanly)
+    (workdir / "package-lock.json").unlink(missing_ok=True)
+    install = _run(["npm", "install", "--no-audit", "--no-fund", "--no-package-lock"], cwd=workdir)
+    _run(["git", "checkout", "--", "package-lock.json"], cwd=workdir)
     if install.returncode != 0:
         raise RuntimeError(f"npm ci failed: {install.stderr[:400]}")
 
