@@ -116,7 +116,9 @@ def run_ticket(
         f"You are an autonomous cloud worker executing ticket `{ticket_path}`.\n\n"
         f"## Repository Rules (AGENTS.md)\n{agents_md}\n\n"
         f"## Ticket Specification\n{ticket_body}\n\n"
-        "Implement the ticket cleanly, add/update tests, and make sure `npm run verify` passes. "
+        "Follow strict TDD: (1) write a failing Vitest or Playwright test FIRST, "
+        "(2) implement the smallest clean fix/feature until `npm run verify` passes, "
+        "(3) NEVER weaken or delete existing tests. "
         "Do NOT commit or push; the outer harness handles git and PR creation."
     )
 
