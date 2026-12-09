@@ -1,0 +1,6 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax", "style"],
+  "triggerOnUpdates": true,
+  "customInstructions": "Enforce AGENTS.md strictly: (1) packages/web must remain a stateless voice mouthpiece — no tutoring memory, scenario pickers, or localStorage state (dev-only ?canvas=1 wrapper is allowed); (2) packages/* may only import @hinditutor/contracts; (3) Sarvam STT must normalize audio via toSarvamWav(), Sarvam TTS WS must use linear16 24kHz PCM, Anthropic must use claude-haiku-5-5 without deprecated temperature; (4) flag unnecessary abstractions or missing regression tests."
+}

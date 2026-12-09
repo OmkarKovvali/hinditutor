@@ -1,0 +1,10 @@
+{
+  "name": "HindiTutor DevContainer",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y ffmpeg && npm install && npm run verify",
+  "forwardPorts": [3000, 3001],
+  "portsAttributes": {
+    "3000": { "label": "Vaani Voice Orb (/?canvas=1 for zero-key Testing Canvas)" },
+    "3001": { "label": "Voice Relay (WS + Single-Port)" }
+  }
+}

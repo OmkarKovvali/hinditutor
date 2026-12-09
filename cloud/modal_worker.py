@@ -68,7 +68,7 @@ def _slugify(ticket_path: str) -> str:
     image=worker_image,
     cpu=4.0,
     memory=8192,
-    timeout=1800,
+    timeout=1200,
     secrets=[modal.Secret.from_name("hinditutor-worker-secrets")],
 )
 def run_ticket(
@@ -155,7 +155,7 @@ def run_ticket(
     verify_passed = verify.returncode == 0
     verify_tail = (verify.stdout + "\n" + verify.stderr)[-2000:].strip()
 
-    # Check if any files changed
+    # Check if any files changed + enforce owned_paths from ticket frontmatter
     status = _run(["git", "status", "--porcelain"], cwd=workdir)
     if not status.stdout.strip():
         return {
@@ -166,6 +166,17 @@ def run_ticket(
             "note": "No file changes produced by agent.",
             "agentStderr": agent_run.stderr[-500:],
         }
+
+    changed_files = [
+        line[3:].strip() for line in status.stdout.splitlines() if len(line) > 3
+    ]
+    owned_check = _run(
+        ["node", "scripts/check-owned-paths.mjs", ticket_path, *changed_files],
+        cwd=workdir,
+    )
+    if owned_check.returncode != 0:
+        verify_passed = False
+        verify_tail = f"{verify_tail}\n\n{owned_check.stderr}"
 
     # Commit & push
     _run(["git", "add", "-A"], cwd=workdir)

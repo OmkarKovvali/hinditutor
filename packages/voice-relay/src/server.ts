@@ -177,7 +177,11 @@ wss.on("connection", (ws) => {
     }
   };
 
-  const runAssistantTurn = async (userText: string, turnStartMs: number) => {
+  const runAssistantTurn = async (
+    userText: string,
+    turnStartMs: number,
+    sttMs?: number
+  ) => {
     cancelInFlight();
 
     const sarvamKey = process.env.SARVAM_API_KEY || "";
@@ -211,6 +215,10 @@ wss.on("connection", (ws) => {
     const abort = new AbortController();
     activeAbort = abort;
 
+    const llmStartMs = Date.now();
+    let llmFirstTokenMs: number | undefined;
+    let firstClauseSentAtMs: number | undefined;
+    let ttsFirstAudioMs: number | undefined;
     let chunkIndex = 0;
     let firstAudioLatencyMs: number | undefined;
     let fullText = "";
@@ -223,7 +231,11 @@ wss.on("connection", (ws) => {
       onAudioChunk: (audioBase64, mimeType) => {
         if (abort.signal.aborted) return;
         if (firstAudioLatencyMs === undefined) {
-          firstAudioLatencyMs = Date.now() - turnStartMs;
+          const now = Date.now();
+          firstAudioLatencyMs = now - turnStartMs;
+          if (firstClauseSentAtMs !== undefined) {
+            ttsFirstAudioMs = now - firstClauseSentAtMs;
+          }
           sendEvent(ws, { type: "state", state: "speaking" });
         }
         sendEvent(ws, {
@@ -256,6 +268,9 @@ wss.on("connection", (ws) => {
         signal: abort.signal,
       })) {
         if (abort.signal.aborted) break;
+        if (llmFirstTokenMs === undefined) {
+          llmFirstTokenMs = Date.now() - llmStartMs;
+        }
         fullText += delta;
         sendEvent(ws, {
           type: "assistant_text_delta",
@@ -266,13 +281,17 @@ wss.on("connection", (ws) => {
 
         const clauses = chunker.push(delta);
         for (const clause of clauses) {
+          if (firstClauseSentAtMs === undefined) firstClauseSentAtMs = Date.now();
           await tts.sendText(clause);
         }
       }
 
       if (!abort.signal.aborted) {
         const tail = chunker.flush();
-        if (tail) await tts.sendText(tail);
+        if (tail) {
+          if (firstClauseSentAtMs === undefined) firstClauseSentAtMs = Date.now();
+          await tts.sendText(tail);
+        }
         await tts.flushAndWait();
 
         const cleanFinal = fullText.trim();
@@ -286,6 +305,12 @@ wss.on("connection", (ws) => {
               text: cleanFinal,
               timestamp: new Date().toISOString(),
               latencyMs: firstAudioLatencyMs,
+              timings: {
+                sttMs,
+                llmFirstTokenMs,
+                ttsFirstAudioMs,
+                totalFirstAudioMs: firstAudioLatencyMs,
+              },
             },
             brief.title
           );
@@ -363,18 +388,20 @@ wss.on("connection", (ws) => {
         }
 
         const audioBuffer = Buffer.from(parsed.audioBase64, "base64");
+        const sttStart = Date.now();
         const transcript = await transcribeWithSarvam({
           audioBuffer,
           mimeType: parsed.mimeType,
           apiKey: sarvamKey,
         });
+        const sttMs = Date.now() - sttStart;
 
         if (!transcript) {
           sendEvent(ws, { type: "state", state: "listening" });
           return;
         }
 
-        await runAssistantTurn(transcript, turnStartMs);
+        await runAssistantTurn(transcript, turnStartMs, sttMs);
       }
     } catch (err) {
       sendEvent(ws, {

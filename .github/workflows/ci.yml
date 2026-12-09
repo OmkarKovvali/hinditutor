@@ -7,7 +7,7 @@ on:
 
 jobs:
   verify:
-    name: Boundaries, Types, Tests & Build
+    name: Boundaries, Types, Tests, Build & Playwright E2E
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -28,3 +28,17 @@ jobs:
 
       - name: Run full verification harness
         run: npm run verify
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E (Voice Orb + Testing Canvas PCM fixture)
+        run: npm run test:e2e
+
+      - name: Upload Playwright screenshots as proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-screenshots
+          path: test-results/*.png
+          if-no-files-found: ignore

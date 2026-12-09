@@ -33,7 +33,31 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
-export function App() {
+export interface VoiceSocketLike {
+  readyState: number;
+  onopen: ((ev: Event) => unknown) | null;
+  onmessage: ((ev: MessageEvent) => unknown) | null;
+  onerror: ((ev: Event) => unknown) | null;
+  onclose: ((ev: CloseEvent) => unknown) | null;
+  send: (data: string) => void;
+  close: () => void;
+}
+
+export interface AppProps {
+  socketFactory?: (url: string) => VoiceSocketLike;
+  vadPauseMs?: number;
+  embedded?: boolean;
+  disableMic?: boolean;
+  externalInjectRef?: React.MutableRefObject<((text: string) => void) | null>;
+}
+
+export function App({
+  socketFactory,
+  vadPauseMs = 1500,
+  embedded = false,
+  disableMic = false,
+  externalInjectRef,
+}: AppProps = {}) {
   const [inCall, setInCall] = useState(false);
   const [callState, setCallState] = useState<CallState>("idle");
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
@@ -48,7 +72,7 @@ export function App() {
   const [volume, setVolume] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  const wsRef = useRef<WebSocket | null>(null);
+  const wsRef = useRef<VoiceSocketLike | null>(null);
   const audioQueueRef = useRef<StreamingAudioQueue | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -199,7 +223,7 @@ export function App() {
         } else if (speechActiveRef.current) {
           if (silenceSinceRef.current === null) {
             silenceSinceRef.current = now;
-          } else if (now - silenceSinceRef.current > 1100) {
+          } else if (now - silenceSinceRef.current > vadPauseMs) {
             speechActiveRef.current = false;
             silenceSinceRef.current = null;
             if (recorderRef.current && recorderRef.current.state === "recording") {
@@ -238,23 +262,27 @@ export function App() {
 
     try {
       const relayUrl = getRelayUrl();
-      const ws = new WebSocket(relayUrl);
+      const ws: VoiceSocketLike = socketFactory
+        ? socketFactory(relayUrl)
+        : new WebSocket(relayUrl);
       wsRef.current = ws;
 
       ws.onopen = async () => {
         inCallRef.current = true;
         setInCall(true);
         sendRelay({ type: "start_call" });
-        try {
-          await startMicPipeline();
-          // Re-verify AudioContext is running after macOS getUserMedia route switch
-          await audioQueueRef.current?.unlock();
-        } catch (err) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Microphone permission denied. You can still type below."
-          );
+        if (!disableMic) {
+          try {
+            await startMicPipeline();
+            // Re-verify AudioContext is running after macOS getUserMedia route switch
+            await audioQueueRef.current?.unlock();
+          } catch (err) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Microphone permission denied. You can still type below."
+            );
+          }
         }
       };
 
@@ -332,6 +360,18 @@ export function App() {
     };
   }, [stopMicPipeline]);
 
+  useEffect(() => {
+    if (!externalInjectRef) return;
+    externalInjectRef.current = (text: string) => {
+      if (!inCallRef.current) return;
+      audioQueueRef.current?.stopAndClear();
+      sendRelay({ type: "user_text", text });
+    };
+    return () => {
+      externalInjectRef.current = null;
+    };
+  }, [externalInjectRef, sendRelay]);
+
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = textInput.trim();
@@ -374,7 +414,11 @@ export function App() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-between bg-[#FAF7F2] px-6 py-6 text-[#1C1917]">
+    <div
+      className={`flex flex-col items-center justify-between bg-[#FAF7F2] px-6 py-6 text-[#1C1917] ${
+        embedded ? "h-full min-h-[560px] rounded-2xl border border-[#E7DFD3] shadow-sm" : "min-h-screen"
+      }`}
+    >
       {/* Top Minimal Status Strip */}
       <header className="flex w-full max-w-xl items-center justify-between">
         <div className="flex items-center gap-2.5">

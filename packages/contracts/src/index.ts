@@ -34,6 +34,14 @@ export type CallBrief = z.infer<typeof CallBriefSchema>;
 
 export const DEFAULT_CALL_BRIEF: CallBrief = CallBriefSchema.parse({});
 
+export const TurnTimingsSchema = z.object({
+  sttMs: z.number().optional(),
+  llmFirstTokenMs: z.number().optional(),
+  ttsFirstAudioMs: z.number().optional(),
+  totalFirstAudioMs: z.number().optional(),
+});
+export type TurnTimings = z.infer<typeof TurnTimingsSchema>;
+
 export const TranscriptTurnSchema = z.object({
   id: z.string(),
   sessionId: z.string(),
@@ -41,6 +49,7 @@ export const TranscriptTurnSchema = z.object({
   text: z.string(),
   timestamp: z.string(),
   latencyMs: z.number().optional(),
+  timings: TurnTimingsSchema.optional(),
 });
 export type TranscriptTurn = z.infer<typeof TranscriptTurnSchema>;
 
