@@ -53,7 +53,7 @@ export interface AppProps {
 
 export function App({
   socketFactory,
-  vadPauseMs = 1500,
+  vadPauseMs = 2400,
   embedded = false,
   disableMic = false,
   externalInjectRef,
@@ -82,7 +82,9 @@ export function App({
   const inCallRef = useRef(false);
   const speakingRef = useRef(false);
   const speechActiveRef = useRef(false);
+  const speechStartedAtRef = useRef<number>(0);
   const silenceSinceRef = useRef<number | null>(null);
+  const [isUserSpeaking, setIsUserSpeaking] = useState(false);
 
   useEffect(() => {
     audioQueueRef.current = new StreamingAudioQueue((playing) => {
@@ -206,6 +208,7 @@ export function App({
       if (speakingRef.current) {
         if (speechActiveRef.current) {
           speechActiveRef.current = false;
+          setIsUserSpeaking(false);
           silenceSinceRef.current = null;
           if (recorderRef.current && recorderRef.current.state === "recording") {
             recorderRef.current.ondataavailable = null;
@@ -218,6 +221,8 @@ export function App({
           silenceSinceRef.current = null;
           if (!speechActiveRef.current) {
             speechActiveRef.current = true;
+            speechStartedAtRef.current = now;
+            setIsUserSpeaking(true);
             startUtteranceRecorder(stream);
           }
         } else if (speechActiveRef.current) {
@@ -225,10 +230,24 @@ export function App({
             silenceSinceRef.current = now;
           } else if (now - silenceSinceRef.current > vadPauseMs) {
             speechActiveRef.current = false;
+            setIsUserSpeaking(false);
             silenceSinceRef.current = null;
             if (recorderRef.current && recorderRef.current.state === "recording") {
               recorderRef.current.stop();
             }
+          }
+        }
+
+        // Safety cap at 26s per single unbroken utterance (Sarvam REST STT max is 30s)
+        if (
+          speechActiveRef.current &&
+          now - speechStartedAtRef.current > 26000
+        ) {
+          speechActiveRef.current = false;
+          setIsUserSpeaking(false);
+          silenceSinceRef.current = null;
+          if (recorderRef.current && recorderRef.current.state === "recording") {
+            recorderRef.current.stop();
           }
         }
       }
@@ -558,6 +577,26 @@ export function App({
         <div className="flex items-center gap-3">
           {inCall && (
             <>
+              {isUserSpeaking && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    speechActiveRef.current = false;
+                    setIsUserSpeaking(false);
+                    silenceSinceRef.current = null;
+                    if (
+                      recorderRef.current &&
+                      recorderRef.current.state === "recording"
+                    ) {
+                      recorderRef.current.stop();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#D95D39] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#C34E2C]"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Send now</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowTextBox((s) => !s)}

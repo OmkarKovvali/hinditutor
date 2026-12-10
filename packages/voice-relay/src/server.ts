@@ -9,9 +9,14 @@ import {
   VOICE_RELAY_PORT,
 } from "@hinditutor/contracts";
 import { ClauseChunker } from "./clause-chunker.js";
+import { loadLearnerMemory } from "./memory-store.js";
 import { buildVoiceSystemPrompt } from "./prompt.js";
 import { transcribeWithSarvam } from "./sarvam-stt.js";
 import { BulbulWsSession } from "./sarvam-tts-ws.js";
+import {
+  distillSessionToMemoryAndMochi,
+  syncMochiIntoLearnerMemory,
+} from "./session-distiller.js";
 import {
   appendSessionTurn,
   listSessions,
@@ -106,6 +111,11 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (url.pathname === "/api/memory" && req.method === "GET") {
+    sendJson(res, 200, loadLearnerMemory());
+    return;
+  }
+
   if (url.pathname === "/api/sessions" && req.method === "GET") {
     const limit = Number(url.searchParams.get("limit")) || 10;
     sendJson(res, 200, { sessions: listSessions(limit) });
@@ -163,8 +173,27 @@ wss.on("connection", (ws) => {
   let sessionId = makeSessionId();
   let brief: CallBrief = loadCallBrief();
   let history: LlmMessage[] = [];
+  let previousTurns: { role: "user" | "assistant"; text: string }[] = [];
+  let distilledThisSession = false;
   let activeAbort: AbortController | null = null;
   let activeTts: BulbulWsSession | null = null;
+
+  const triggerDistillOnce = () => {
+    if (distilledThisSession || history.length < 2) return;
+    distilledThisSession = true;
+    const { turns } = readSessionTurns(sessionId);
+    if (turns.length >= 2) {
+      void distillSessionToMemoryAndMochi(sessionId, turns)
+        .then((res) => {
+          if (res) {
+            console.log(
+              `[voice-relay] distilled ${sessionId} -> Mochi (+${res.mochiCreated} cards, ${res.mochiSkipped} skipped)`
+            );
+          }
+        })
+        .catch(() => {});
+    }
+  };
 
   const cancelInFlight = () => {
     if (activeAbort) {
@@ -259,12 +288,16 @@ wss.on("connection", (ws) => {
 
     try {
       const chunker = new ClauseChunker();
-      const systemPrompt = buildVoiceSystemPrompt(brief);
+      const memory = loadLearnerMemory();
+      const systemPrompt = buildVoiceSystemPrompt(brief, {
+        memory,
+        previousTurns,
+      });
 
       for await (const delta of streamTutorReply({
         provider: brief.llmProvider,
         systemPrompt,
-        history: history.slice(-16),
+        history: history.slice(-60),
         signal: abort.signal,
       })) {
         if (abort.signal.aborted) break;
@@ -345,9 +378,21 @@ wss.on("connection", (ws) => {
       if (parsed.type === "start_call") {
         cancelInFlight();
         brief = loadCallBrief();
+        distilledThisSession = false;
         sessionId = parsed.sessionId || makeSessionId();
         const existing = readSessionTurns(sessionId);
         history = existing.turns.map((t) => ({ role: t.role, content: t.text }));
+
+        // Load closing turns of the most recent prior session so "continue from where we left off" works immediately
+        const recent = listSessions(2).find((s) => s.sessionId !== sessionId && s.turnCount > 0);
+        previousTurns = recent
+          ? readSessionTurns(recent.sessionId)
+              .turns.slice(-6)
+              .map((t) => ({ role: t.role, text: t.text }))
+          : [];
+
+        // Pull latest Mochi flashcard reviews in the background (Mochi -> Vaani)
+        void syncMochiIntoLearnerMemory().catch(() => {});
 
         sendEvent(ws, { type: "call_ready", sessionId, brief });
         sendEvent(ws, { type: "state", state: "listening" });
@@ -363,6 +408,7 @@ wss.on("connection", (ws) => {
 
       if (parsed.type === "end_call") {
         cancelInFlight();
+        triggerDistillOnce();
         sendEvent(ws, { type: "state", state: "idle" });
         return;
       }
@@ -413,6 +459,7 @@ wss.on("connection", (ws) => {
 
   ws.on("close", () => {
     cancelInFlight();
+    triggerDistillOnce();
   });
 });
 

@@ -4,6 +4,9 @@ import {
   CallBrief,
   CallBriefSchema,
   DEFAULT_CALL_BRIEF,
+  DEFAULT_LEARNER_MEMORY,
+  LearnerMemory,
+  LearnerMemorySchema,
   SessionSummary,
   TranscriptTurn,
   TranscriptTurnSchema,
@@ -118,4 +121,16 @@ export function getLatestSession(dataDir = resolveDataDir()) {
   const recent = listSessions(1, dataDir);
   if (recent.length === 0) return null;
   return readSession(recent[0].sessionId, dataDir);
+}
+
+export function getLearnerMemory(dataDir = resolveDataDir()): LearnerMemory {
+  const filePath = path.join(dataDir, "learner-memory.json");
+  if (!fs.existsSync(filePath)) return DEFAULT_LEARNER_MEMORY;
+  try {
+    return LearnerMemorySchema.parse(
+      JSON.parse(fs.readFileSync(filePath, "utf8"))
+    );
+  } catch {
+    return DEFAULT_LEARNER_MEMORY;
+  }
 }
