@@ -5,6 +5,7 @@ import { listenHindiMac, speakHindiMac } from "./audio-io.js";
 import {
   getCallBrief,
   getLatestSession,
+  getLearnerMemory,
   listSessions,
   readSession,
   setCallBrief,
@@ -124,6 +125,20 @@ server.tool(
           text: JSON.stringify({ sessions }, null, 2),
         },
       ],
+    };
+  }
+);
+
+server.tool(
+  "get_learner_memory",
+  "Read the unified Vaani + Mochi LearnerMemory (last session summary, mastered/weak chunks, and latest Mochi flashcard review state).",
+  {},
+  async () => {
+    const memory = REMOTE_URL
+      ? await remoteJson<unknown>("/api/memory")
+      : getLearnerMemory();
+    return {
+      content: [{ type: "text", text: JSON.stringify(memory, null, 2) }],
     };
   }
 );

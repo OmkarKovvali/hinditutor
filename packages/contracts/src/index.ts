@@ -63,6 +63,52 @@ export const SessionSummarySchema = z.object({
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
+export const FlashcardCategorySchema = z.enum([
+  "verb-chunk",
+  "gender-chunk",
+  "ergative-ne",
+  "pronoun-frame",
+  "glue",
+  "from-call",
+]);
+export type FlashcardCategory = z.infer<typeof FlashcardCategorySchema>;
+
+export const FlashcardDraftSchema = z.object({
+  front: z.string().min(1),
+  devanagari: z.string().min(1),
+  hinglish: z.string().min(1),
+  note: z.string().default(""),
+  category: FlashcardCategorySchema.default("from-call"),
+});
+export type FlashcardDraft = z.infer<typeof FlashcardDraftSchema>;
+
+export const MochiReviewSnapshotSchema = z.object({
+  cardId: z.string(),
+  front: z.string(),
+  backSummary: z.string(),
+  tags: z.array(z.string()).default([]),
+  reviewCount: z.number().default(0),
+  lastRemembered: z.boolean().optional(),
+  lastReviewedAt: z.string().optional(),
+});
+export type MochiReviewSnapshot = z.infer<typeof MochiReviewSnapshotSchema>;
+
+export const LearnerMemorySchema = z.object({
+  mochiDeckId: z.string().optional(),
+  mochiDeckName: z.string().default("Vaani · Spoken Hindi"),
+  lastSessionId: z.string().optional(),
+  lastSessionSummary: z.string().default(""),
+  masteredChunks: z.array(z.string()).default([]),
+  weakChunks: z.array(z.string()).default([]),
+  mochiCards: z.array(MochiReviewSnapshotSchema).default([]),
+  lastSyncedAt: z.string().optional(),
+});
+export type LearnerMemory = z.infer<typeof LearnerMemorySchema>;
+
+export const DEFAULT_LEARNER_MEMORY: LearnerMemory = LearnerMemorySchema.parse(
+  {}
+);
+
 // WebSocket events: Web Orb -> Voice Relay
 export const ClientToRelayEventSchema = z.discriminatedUnion("type", [
   z.object({
