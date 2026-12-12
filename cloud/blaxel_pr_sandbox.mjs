@@ -44,19 +44,18 @@ if (mode === "up") {
   const sandbox = await SandboxInstance.createIfNotExists({
     name: sandboxName,
     image: "blaxel/node:latest",
+    region: process.env.BL_REGION || "us-pdx-1",
     memory: 4096,
     ports: [{ target: 3001, protocol: "HTTP" }],
     ttl: "24h",
   });
 
-  const envExports = [
-    process.env.SARVAM_API_KEY ? `SARVAM_API_KEY=${JSON.stringify(process.env.SARVAM_API_KEY)}` : "",
-    process.env.ANTHROPIC_API_KEY ? `ANTHROPIC_API_KEY=${JSON.stringify(process.env.ANTHROPIC_API_KEY)}` : "",
+  const envFileLines = [
+    process.env.SARVAM_API_KEY ? `SARVAM_API_KEY=${process.env.SARVAM_API_KEY}` : "",
+    process.env.ANTHROPIC_API_KEY ? `ANTHROPIC_API_KEY=${process.env.ANTHROPIC_API_KEY}` : "",
     "VOICE_RELAY_PORT=3001",
     "NODE_ENV=production",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  ].filter(Boolean);
 
   const setupCmd = [
     "rm -rf /app && mkdir -p /app",
@@ -77,9 +76,11 @@ if (mode === "up") {
     process.exit(1);
   }
 
+  await sandbox.fs.write("/app/.env.local", envFileLines.join("\n") + "\n");
+
   await sandbox.process.exec({
     name: "vaani-preview-server",
-    command: `cd /app && ${envExports} npm run start --workspace=@hinditutor/voice-relay`,
+    command: "cd /app && npm run start --workspace=@hinditutor/voice-relay",
     waitForPorts: [3001],
   });
 
