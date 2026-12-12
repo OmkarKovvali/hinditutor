@@ -12,7 +12,7 @@ permissions:
 jobs:
   implement-issue:
     name: Autonomous Coding Agent (TDD -> PR)
-    if: github.event.label.name == 'agent' && secrets.ANTHROPIC_API_KEY != ''
+    if: github.event.label.name == 'agent'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
