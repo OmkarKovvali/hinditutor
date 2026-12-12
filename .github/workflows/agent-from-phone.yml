@@ -12,11 +12,24 @@ permissions:
 jobs:
   implement-issue:
     name: Autonomous Coding Agent (TDD -> PR)
-    if: github.event.label.name == 'agent'
+    if: >-
+      github.event.label.name == 'agent' ||
+      github.event.label.name == 'agent:claude' ||
+      github.event.label.name == 'agent:openai'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
+      - name: Select agent engine
+        id: engine
+        run: |
+          LABEL="${{ github.event.label.name }}"
+          if [ "$LABEL" = "agent:openai" ]; then
+            echo "provider=openai" >> "$GITHUB_OUTPUT"
+          else
+            echo "provider=claude" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
@@ -27,34 +40,59 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install project deps & Claude Code CLI
+      - name: Install project deps & agent CLI
         run: |
           rm -f package-lock.json
           npm install --no-audit --no-fund --no-package-lock
-          npm install -g @anthropic-ai/claude-code
+          if [ "${{ steps.engine.outputs.provider }}" = "openai" ]; then
+            npm install -g @openai/codex
+          else
+            npm install -g @anthropic-ai/claude-code
+          fi
 
-      - name: Run TDD coding agent on issue
+      - name: Run TDD coding agent (with Playbook + Simplify pass)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           ISSUE_BODY: ${{ github.event.issue.body }}
+          PROVIDER: ${{ steps.engine.outputs.provider }}
         run: |
-          BRANCH="agent/issue-${ISSUE_NUMBER}"
-          git config user.name "Vaani Cloud Agent"
+          BRANCH="agent/${PROVIDER}-issue-${ISSUE_NUMBER}"
+          git config user.name "Vaani Cloud Agent (${PROVIDER})"
           git config user.email "agent@hinditutor.local"
           git checkout -b "$BRANCH"
 
-          claude -p "Read AGENTS.md first. Implement GitHub Issue #${ISSUE_NUMBER}: ${ISSUE_TITLE}
+          PROMPT=$(cat <<EOF
+          Read AGENTS.md first and follow every rule in it strictly.
 
-Details:
-${ISSUE_BODY}
+          Task — GitHub Issue #${ISSUE_NUMBER}: ${ISSUE_TITLE}
+          Details:
+          ${ISSUE_BODY}
 
-Rules:
-- Follow strict TDD: write failing tests first, then implement minimally.
-- Respect packages/* boundaries and keep code as simple as possible.
-- Run \`npm run verify\` and ensure it exits 0 before finishing." --dangerously-skip-permissions
+          Mandatory Agent-Native Playbook Loop:
+          1. Update packages/contracts first if any data/event shape changes.
+          2. Strict TDD: write failing Vitest/Playwright tests FIRST, then implement minimally.
+          3. Simplify pass: review your git diff and delete any unnecessary abstractions.
+          4. Run \`npm run verify\` and ensure it exits 0 before finishing.
+          EOF
+          )
+
+          if [ "$PROVIDER" = "openai" ]; then
+            if [ -z "$OPENAI_API_KEY" ]; then
+              echo "OPENAI_API_KEY secret is not configured in GitHub Actions."
+              exit 1
+            fi
+            codex exec --full-auto "$PROMPT"
+          else
+            if [ -z "$ANTHROPIC_API_KEY" ]; then
+              echo "ANTHROPIC_API_KEY secret is not configured in GitHub Actions."
+              exit 1
+            fi
+            claude -p "$PROMPT" --dangerously-skip-permissions
+          fi
 
           npm run verify
           git add -A
@@ -62,12 +100,14 @@ Rules:
             echo "No changes produced by agent."
             exit 0
           fi
-          git commit -m "feat: resolve #${ISSUE_NUMBER} - ${ISSUE_TITLE}"
+          git commit -m "feat(${PROVIDER}): resolve #${ISSUE_NUMBER} - ${ISSUE_TITLE}"
           git push -u origin "$BRANCH"
 
           gh pr create \
-            --title "Agent: ${ISSUE_TITLE} (#${ISSUE_NUMBER})" \
+            --title "Agent (${PROVIDER}): ${ISSUE_TITLE} (#${ISSUE_NUMBER})" \
             --body "Closes #${ISSUE_NUMBER}
 
-Implemented autonomously by the cloud coding agent following TDD + \`npm run verify\`.
-Add the \`greptile-review\` label if you want an AI code review on this PR."
+          - **Author agent:** \`${PROVIDER}\`
+          - **Playbook loop:** Contracts → TDD → Simplify pass → \`npm run verify\`
+          - A live full-stack Blaxel PR preview URL will be posted automatically below.
+          - Add the \`greptile-review\` label if you want an AI code review on this PR."
