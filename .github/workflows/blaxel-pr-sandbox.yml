@@ -17,23 +17,38 @@ jobs:
     name: Ephemeral Blaxel PR Sandbox
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: ${{ secrets.BL_CLIENT_CREDENTIALS != '' || secrets.BL_API_KEY != '' }}
 
     steps:
+      - name: Check Blaxel credentials configured
+        id: creds
+        env:
+          BL_CLIENT_CREDENTIALS: ${{ secrets.BL_CLIENT_CREDENTIALS }}
+          BL_API_KEY: ${{ secrets.BL_API_KEY }}
+        run: |
+          if [ -n "$BL_CLIENT_CREDENTIALS" ] || [ -n "$BL_API_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Blaxel PR sandbox (set BL_CLIENT_CREDENTIALS + BL_WORKSPACE or BL_API_KEY secret to enable)."
+          fi
+
       - name: Checkout repository
+        if: steps.creds.outputs.ready == 'true'
         uses: actions/checkout@v4
 
       - name: Setup Node.js 22
+        if: steps.creds.outputs.ready == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Install @blaxel/core
+        if: steps.creds.outputs.ready == 'true'
         run: npm install --no-save @blaxel/core
 
       - name: Provision Blaxel sandbox & preview URL
         id: up
-        if: github.event.action != 'closed'
+        if: steps.creds.outputs.ready == 'true' && github.event.action != 'closed'
         env:
           BL_CLIENT_CREDENTIALS: ${{ secrets.BL_CLIENT_CREDENTIALS }}
           BL_WORKSPACE: ${{ secrets.BL_WORKSPACE }}
@@ -71,7 +86,7 @@ jobs:
             });
 
       - name: Deprovision Blaxel sandbox on PR close/merge
-        if: github.event.action == 'closed'
+        if: steps.creds.outputs.ready == 'true' && github.event.action == 'closed'
         env:
           BL_CLIENT_CREDENTIALS: ${{ secrets.BL_CLIENT_CREDENTIALS }}
           BL_WORKSPACE: ${{ secrets.BL_WORKSPACE }}
@@ -80,7 +95,7 @@ jobs:
           node cloud/blaxel_pr_sandbox.mjs --mode=down --pr=${{ github.event.pull_request.number }}
 
       - name: Comment cleanup confirmation
-        if: github.event.action == 'closed'
+        if: steps.creds.outputs.ready == 'true' && github.event.action == 'closed'
         uses: actions/github-script@v7
         with:
           script: |
