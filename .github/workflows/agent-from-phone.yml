@@ -1,0 +1,73 @@
+name: Phone-to-Agent (Issue -> PR)
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  implement-issue:
+    name: Autonomous Coding Agent (TDD -> PR)
+    if: github.event.label.name == 'agent' && secrets.ANTHROPIC_API_KEY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install project deps & Claude Code CLI
+        run: |
+          rm -f package-lock.json
+          npm install --no-audit --no-fund --no-package-lock
+          npm install -g @anthropic-ai/claude-code
+
+      - name: Run TDD coding agent on issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          BRANCH="agent/issue-${ISSUE_NUMBER}"
+          git config user.name "Vaani Cloud Agent"
+          git config user.email "agent@hinditutor.local"
+          git checkout -b "$BRANCH"
+
+          claude -p "Read AGENTS.md first. Implement GitHub Issue #${ISSUE_NUMBER}: ${ISSUE_TITLE}
+
+Details:
+${ISSUE_BODY}
+
+Rules:
+- Follow strict TDD: write failing tests first, then implement minimally.
+- Respect packages/* boundaries and keep code as simple as possible.
+- Run \`npm run verify\` and ensure it exits 0 before finishing." --dangerously-skip-permissions
+
+          npm run verify
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes produced by agent."
+            exit 0
+          fi
+          git commit -m "feat: resolve #${ISSUE_NUMBER} - ${ISSUE_TITLE}"
+          git push -u origin "$BRANCH"
+
+          gh pr create \
+            --title "Agent: ${ISSUE_TITLE} (#${ISSUE_NUMBER})" \
+            --body "Closes #${ISSUE_NUMBER}
+
+Implemented autonomously by the cloud coding agent following TDD + \`npm run verify\`.
+Add the \`greptile-review\` label if you want an AI code review on this PR."
