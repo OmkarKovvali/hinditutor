@@ -1,0 +1,93 @@
+name: Blaxel Full-Stack PR Preview
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+
+concurrency:
+  group: blaxel-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  blaxel-preview:
+    name: Ephemeral Blaxel PR Sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ secrets.BL_CLIENT_CREDENTIALS != '' || secrets.BL_API_KEY != '' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install @blaxel/core
+        run: npm install --no-save @blaxel/core
+
+      - name: Provision Blaxel sandbox & preview URL
+        id: up
+        if: github.event.action != 'closed'
+        env:
+          BL_CLIENT_CREDENTIALS: ${{ secrets.BL_CLIENT_CREDENTIALS }}
+          BL_WORKSPACE: ${{ secrets.BL_WORKSPACE }}
+          BL_API_KEY: ${{ secrets.BL_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          OUT=$(node cloud/blaxel_pr_sandbox.mjs \
+            --mode=up \
+            --pr=${{ github.event.pull_request.number }} \
+            --repo=${{ github.repository }} \
+            --sha=${{ github.event.pull_request.head.sha }})
+          echo "$OUT"
+          URL=$(echo "$OUT" | grep '^PREVIEW_URL=' | tail -n1 | cut -d= -f2-)
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Comment live preview URL on PR
+        if: github.event.action != 'closed' && steps.up.outputs.url != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.issue.number;
+            const url = "${{ steps.up.outputs.url }}";
+            const body = [
+              `### Live Blaxel Full-Stack Preview (PR #${pr})`,
+              `- **Voice Orb:** ${url}`,
+              `- **Testing Canvas:** ${url}/?canvas=1`,
+              `- Sandbox \`hinditutor-pr-${pr}\` auto-deprovisions when this PR is merged or closed (24h max TTL).`
+            ].join("\n");
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr,
+              body,
+            });
+
+      - name: Deprovision Blaxel sandbox on PR close/merge
+        if: github.event.action == 'closed'
+        env:
+          BL_CLIENT_CREDENTIALS: ${{ secrets.BL_CLIENT_CREDENTIALS }}
+          BL_WORKSPACE: ${{ secrets.BL_WORKSPACE }}
+          BL_API_KEY: ${{ secrets.BL_API_KEY }}
+        run: |
+          node cloud/blaxel_pr_sandbox.mjs --mode=down --pr=${{ github.event.pull_request.number }}
+
+      - name: Comment cleanup confirmation
+        if: github.event.action == 'closed'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.issue.number;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr,
+              body: `Blaxel sandbox \`hinditutor-pr-${pr}\` has been deprovisioned.`,
+            });
