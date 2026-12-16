@@ -255,7 +255,9 @@ wss.on("connection", (ws, req) => {
             );
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          console.error(`[voice-relay] distill failed for ${sessionId}:`, err);
+        });
     }
   };
 
@@ -457,13 +459,43 @@ wss.on("connection", (ws, req) => {
           const existing = readSessionTurns(sessionId);
           history = existing.turns.map((t) => ({ role: t.role, content: t.text }));
 
-          // Load closing turns of the most recent prior session so "continue from where we left off" works immediately
-          const recent = listSessions(2).find((s) => s.sessionId !== sessionId && s.turnCount > 0);
-          previousTurns = recent
-            ? readSessionTurns(recent.sessionId)
-                .turns.slice(-6)
-                .map((t) => ({ role: t.role, text: t.text }))
-            : [];
+          // Load recent turns across the last 3 non-empty prior sessions (up to 12 turns total)
+          // so quick 1-turn test calls never wipe out context from an earlier full practice call.
+          const priorSessions = listSessions(6).filter(
+            (s) => s.sessionId !== sessionId && s.turnCount > 0
+          );
+          const collected: { role: "user" | "assistant"; text: string }[] = [];
+          for (const s of priorSessions.slice(0, 3).reverse()) {
+            const turns = readSessionTurns(s.sessionId).turns.slice(-6);
+            for (const t of turns) {
+              collected.push({ role: t.role, text: t.text });
+            }
+          }
+          previousTurns = collected.slice(-12);
+
+          // Catch-up distill if the latest substantial session wasn't distilled yet (e.g. abrupt disconnect or server restart)
+          const currentMem = loadLearnerMemory();
+          const latestSubstantial = priorSessions.find((s) => s.turnCount >= 4);
+          if (
+            latestSubstantial &&
+            latestSubstantial.sessionId !== currentMem.lastSessionId
+          ) {
+            const { turns } = readSessionTurns(latestSubstantial.sessionId);
+            void distillSessionToMemoryAndMochi(
+              latestSubstantial.sessionId,
+              turns
+            )
+              .then((res) => {
+                if (res) {
+                  console.log(
+                    `[voice-relay] catch-up distilled ${latestSubstantial.sessionId} -> Mochi (+${res.mochiCreated} cards, ${res.mochiSkipped} skipped)`
+                  );
+                }
+              })
+              .catch((err) => {
+                console.error("[voice-relay] catch-up distill failed:", err);
+              });
+          }
 
           // Pull latest Mochi flashcard reviews in the background (Mochi -> Vaani)
           void syncMochiIntoLearnerMemory().catch(() => {});

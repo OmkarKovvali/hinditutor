@@ -42,6 +42,16 @@ function parseDistillJson(raw: string): DistillOutput | null {
   }
 }
 
+export function extractAnthropicText(
+  content?: { type?: string; text?: string }[]
+): string | null {
+  if (!Array.isArray(content)) return null;
+  const textBlock = content.find(
+    (b) => (b.type === "text" || b.type === undefined) && typeof b.text === "string" && b.text.trim().length > 0
+  );
+  return textBlock?.text ?? null;
+}
+
 async function callDistillerLlm(transcriptText: string): Promise<string | null> {
   const prompt = `Distill this Hindi tutoring voice session for a Telugu + English speaker into structured JSON for long-term memory + Mochi flashcards.
 Return ONLY valid JSON:
@@ -75,13 +85,21 @@ ${transcriptText.slice(-8000)}`;
       },
       body: JSON.stringify({
         model: "claude-haiku-5-5",
-        max_tokens: 1400,
+        max_tokens: 2048,
+        thinking: { type: "disabled" },
         messages: [{ role: "user", content: prompt }],
       }),
     });
     if (res.ok) {
-      const data = (await res.json()) as { content?: { text?: string }[] };
-      return data.content?.[0]?.text || null;
+      const data = (await res.json()) as {
+        content?: { type?: string; text?: string }[];
+      };
+      const extracted = extractAnthropicText(data.content);
+      if (extracted) return extracted;
+    } else {
+      console.error(
+        `[session-distiller] Anthropic error (${res.status}): ${(await res.text()).slice(0, 200)}`
+      );
     }
   }
 
@@ -143,10 +161,16 @@ export async function distillSessionToMemoryAndMochi(
   const pushResult = await pushCardsToMochi(
     distilled.flashcards,
     current.mochiDeckName
-  ).catch(() => null);
+  ).catch((err) => {
+    console.error("[session-distiller] Mochi push failed:", err);
+    return null;
+  });
 
   const snapshot = await pullMochiDeckSnapshot(current.mochiDeckName).catch(
-    () => null
+    (err) => {
+      console.error("[session-distiller] Mochi pull failed:", err);
+      return null;
+    }
   );
 
   saveLearnerMemory({
