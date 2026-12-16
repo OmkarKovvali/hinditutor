@@ -80,8 +80,8 @@ export class MockVoiceSocket {
 
     if (evt.type === "replay_phrase") {
       this.clearPending();
-      const turnId = `r-${Date.now()}`;
-      const pcm = makeSamplePcmBase64(0.35, evt.pace && evt.pace < 0.9 ? 392 : 523);
+      const turnId = evt.turnId || `r-${Date.now()}`;
+      const pcm = makeSamplePcmBase64(0.65, evt.pace && evt.pace < 0.9 ? 392 : 523);
       this.emit({ type: "state", state: "speaking" });
       this.emit({
         type: "audio_chunk",
@@ -94,7 +94,7 @@ export class MockVoiceSocket {
       this.timers.push(
         window.setTimeout(() => {
           this.emit({ type: "state", state: "listening" });
-        }, 200)
+        }, 650)
       );
       return;
     }

@@ -134,6 +134,7 @@ export const ClientToRelayEventSchema = z.discriminatedUnion("type", [
     type: z.literal("replay_phrase"),
     text: z.string().min(1),
     pace: z.number().min(0.5).max(1.5).optional(),
+    turnId: z.string().optional(),
   }),
   z.object({
     type: z.literal("barge_in"),

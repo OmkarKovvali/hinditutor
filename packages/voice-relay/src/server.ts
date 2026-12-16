@@ -464,12 +464,14 @@ wss.on("connection", (ws, req) => {
         const phrase = parsed.text.trim();
         if (!phrase) return;
 
-        const replayTurnId = `r-${Date.now()}`;
+        const replayTurnId = parsed.turnId || `r-${Date.now()}`;
         const replayStartMs = Date.now();
         let chunkIndex = 0;
         let firstAudioLatencyMs: number | undefined;
         const abort = new AbortController();
         activeAbort = abort;
+
+        sendEvent(ws, { type: "state", state: "speaking" });
 
         const tts = new BulbulWsSession({
           apiKey: sarvamKey,
@@ -480,7 +482,6 @@ wss.on("connection", (ws, req) => {
             if (abort.signal.aborted) return;
             if (firstAudioLatencyMs === undefined) {
               firstAudioLatencyMs = Date.now() - replayStartMs;
-              sendEvent(ws, { type: "state", state: "speaking" });
             }
             sendEvent(ws, {
               type: "audio_chunk",

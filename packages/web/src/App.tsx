@@ -9,6 +9,7 @@ import {
   Captions,
   Keyboard,
   Mic,
+  Pause,
   Phone,
   PhoneOff,
   Play,
@@ -16,6 +17,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { StreamingAudioQueue } from "./audio-queue";
+import { PlaybackGate } from "./playback-gate";
 
 type CallState = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
 
@@ -58,12 +60,21 @@ export interface AppProps {
   externalInjectRef?: React.MutableRefObject<((text: string) => void) | null>;
 }
 
+type ReplayMode = "normal" | "slow" | null;
+
 interface TargetPhraseCardProps {
   phrases: TargetHindiPhrase[];
+  replayingMode: ReplayMode;
   onPlay: (text: string, rate: number) => void;
+  onPause: () => void;
 }
 
-function TargetPhraseCard({ phrases, onPlay }: TargetPhraseCardProps) {
+function TargetPhraseCard({
+  phrases,
+  replayingMode,
+  onPlay,
+  onPause,
+}: TargetPhraseCardProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [showRomanized, setShowRomanized] = useState(false);
 
@@ -76,6 +87,8 @@ function TargetPhraseCard({ phrases, onPlay }: TargetPhraseCardProps) {
 
   const safeIndex = Math.min(activeIndex, phrases.length - 1);
   const phrase = phrases[safeIndex];
+  const isNormalPlaying = replayingMode === "normal";
+  const isSlowPlaying = replayingMode === "slow";
 
   const selectPhrase = (index: number) => {
     setActiveIndex(index);
@@ -131,23 +144,43 @@ function TargetPhraseCard({ phrases, onPlay }: TargetPhraseCardProps) {
         <button
           type="button"
           className="phrase-play phrase-play--primary"
-          onClick={() => onPlay(phrase.devanagari, 1)}
-          aria-label="Play target phrase"
+          aria-pressed={isNormalPlaying}
+          onClick={() =>
+            isNormalPlaying ? onPause() : onPlay(phrase.devanagari, 1)
+          }
+          aria-label={
+            isNormalPlaying ? "Pause target phrase" : "Play target phrase"
+          }
         >
           <span className="phrase-play__icon">
-            <Play aria-hidden="true" />
+            {isNormalPlaying ? (
+              <Pause aria-hidden="true" />
+            ) : (
+              <Play aria-hidden="true" />
+            )}
           </span>
-          <span>Play</span>
+          <span>{isNormalPlaying ? "Pause" : "Play"}</span>
         </button>
 
         <button
           type="button"
           className="phrase-play phrase-play--slow"
-          onClick={() => onPlay(phrase.devanagari, 0.75)}
-          aria-label="Play target phrase slowly at 0.75 speed"
+          aria-pressed={isSlowPlaying}
+          onClick={() =>
+            isSlowPlaying ? onPause() : onPlay(phrase.devanagari, 0.75)
+          }
+          aria-label={
+            isSlowPlaying
+              ? "Pause slow target phrase"
+              : "Play target phrase slowly at 0.75 speed"
+          }
         >
-          <Volume2 aria-hidden="true" />
-          <span>0.75×</span>
+          {isSlowPlaying ? (
+            <Pause aria-hidden="true" />
+          ) : (
+            <Volume2 aria-hidden="true" />
+          )}
+          <span>{isSlowPlaying ? "Pause" : "0.75×"}</span>
         </button>
       </div>
     </section>
@@ -169,6 +202,7 @@ export function App({
   const [caption, setCaption] = useState<string>("");
   const [userLine, setUserLine] = useState<string>("");
   const [targetPhrases, setTargetPhrases] = useState<TargetHindiPhrase[]>([]);
+  const [replayingMode, setReplayingMode] = useState<ReplayMode>(null);
   const [showCaptions, setShowCaptions] = useState(false);
   const [showTextBox, setShowTextBox] = useState(false);
   const [textInput, setTextInput] = useState("");
@@ -178,6 +212,7 @@ export function App({
 
   const wsRef = useRef<VoiceSocketLike | null>(null);
   const audioQueueRef = useRef<StreamingAudioQueue | null>(null);
+  const playbackGateRef = useRef<PlaybackGate>(new PlaybackGate());
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -194,6 +229,13 @@ export function App({
     audioQueueRef.current = new StreamingAudioQueue((playing) => {
       speakingRef.current = playing;
       setIsAudioPlaying(playing);
+      if (!playing) {
+        playbackGateRef.current.markPlaybackFinished();
+        if (!playbackGateRef.current.isAwaitingReplayAudio()) {
+          setReplayingMode(null);
+          setCallState((prev) => (prev === "speaking" ? "listening" : prev));
+        }
+      }
     });
     return () => {
       audioQueueRef.current?.stopAndClear();
@@ -307,9 +349,9 @@ export function App({
       const now = Date.now();
       const isLoud = rms > 0.032;
 
-      // Pause mic VAD while Vaani is actively playing so speaker echo never self-cancels audio.
-      // User can tap the green orb anytime to interrupt immediately.
-      if (speakingRef.current) {
+      // Pause mic VAD while Vaani or phrase replay is active/pending so speaker echo never self-cancels audio.
+      // User can tap the green orb or Pause button anytime to interrupt immediately.
+      if (speakingRef.current || playbackGateRef.current.isReplayInProgress()) {
         if (speechActiveRef.current) {
           speechActiveRef.current = false;
           setIsUserSpeaking(false);
@@ -366,6 +408,8 @@ export function App({
     inCallRef.current = false;
     setInCall(false);
     setCallState("idle");
+    setReplayingMode(null);
+    playbackGateRef.current.reset();
     audioQueueRef.current?.stopAndClear();
     stopMicPipeline();
     sendRelay({ type: "end_call" });
@@ -382,7 +426,9 @@ export function App({
     setCaption("");
     setUserLine("");
     setTargetPhrases([]);
+    setReplayingMode(null);
     setLatencyMs(null);
+    playbackGateRef.current.reset();
 
     try {
       const relayUrl = getRelayUrl();
@@ -417,18 +463,28 @@ export function App({
             setSessionId(evt.sessionId);
             setBrief(evt.brief);
           } else if (evt.type === "state") {
-            setCallState(evt.state);
+            if (playbackGateRef.current.shouldAcceptState(evt.state)) {
+              setCallState(evt.state);
+            }
           } else if (evt.type === "user_transcript") {
             setUserLine(evt.text);
             setCaption("");
           } else if (evt.type === "assistant_text_delta") {
-            setCaption(evt.fullText);
+            if (!playbackGateRef.current.isAwaitingReplayAudio()) {
+              setCaption(evt.fullText);
+            }
           } else if (evt.type === "audio_chunk") {
+            if (!playbackGateRef.current.shouldAcceptAudio(evt.turnId)) {
+              return;
+            }
             if (evt.firstAudioLatencyMs !== undefined) {
               setLatencyMs(evt.firstAudioLatencyMs);
             }
             audioQueueRef.current?.enqueue(evt.audioBase64, evt.mimeType);
           } else if (evt.type === "turn_complete") {
+            if (playbackGateRef.current.isAwaitingReplayAudio()) {
+              return;
+            }
             setCaption(evt.fullText);
             if (evt.targetPhrases && evt.targetPhrases.length > 0) {
               setTargetPhrases(evt.targetPhrases);
@@ -437,8 +493,12 @@ export function App({
               setLatencyMs(evt.firstAudioLatencyMs);
             }
           } else if (evt.type === "barge_in_ack") {
-            audioQueueRef.current?.stopAndClear();
+            if (!playbackGateRef.current.isAwaitingReplayAudio()) {
+              audioQueueRef.current?.stopAndClear();
+            }
           } else if (evt.type === "error") {
+            setReplayingMode(null);
+            playbackGateRef.current.interruptActiveTurn();
             setError(evt.message);
           }
         } catch {
@@ -491,6 +551,8 @@ export function App({
     if (!externalInjectRef) return;
     externalInjectRef.current = (text: string) => {
       if (!inCallRef.current) return;
+      playbackGateRef.current.interruptActiveTurn();
+      setReplayingMode(null);
       audioQueueRef.current?.stopAndClear();
       sendRelay({ type: "user_text", text });
     };
@@ -504,11 +566,14 @@ export function App({
     const cleaned = textInput.trim();
     if (!cleaned || !inCall) return;
     setTextInput("");
+    playbackGateRef.current.interruptActiveTurn();
+    setReplayingMode(null);
     audioQueueRef.current?.stopAndClear();
     sendRelay({ type: "user_text", text: cleaned });
   };
 
-  const effectiveState: CallState = isAudioPlaying ? "speaking" : callState;
+  const effectiveState: CallState =
+    isAudioPlaying || replayingMode !== null ? "speaking" : callState;
 
   const orbScale =
     effectiveState === "listening"
@@ -527,12 +592,24 @@ export function App({
     ? "Vaani is speaking — tap orb to interrupt"
     : "Listening — speak Hindi or ask in English";
 
+  const pauseTargetPhrase = useCallback(() => {
+    playbackGateRef.current.interruptActiveTurn();
+    setReplayingMode(null);
+    audioQueueRef.current?.stopAndClear();
+    sendRelay({ type: "barge_in" });
+    setCallState("listening");
+  }, [sendRelay]);
+
   const playTargetPhrase = useCallback(
     (text: string, rate: number) => {
       if (!inCallRef.current) return;
+      const turnId = `r-${Date.now()}`;
+      playbackGateRef.current.beginReplay(turnId);
+      setReplayingMode(rate < 1 ? "slow" : "normal");
+      setCallState("speaking");
       audioQueueRef.current?.unlock();
       audioQueueRef.current?.stopAndClear();
-      sendRelay({ type: "replay_phrase", text, pace: rate });
+      sendRelay({ type: "replay_phrase", text, pace: rate, turnId });
     },
     [sendRelay]
   );
@@ -542,9 +619,8 @@ export function App({
       void startCall();
       return;
     }
-    if (isAudioPlaying) {
-      audioQueueRef.current?.stopAndClear();
-      sendRelay({ type: "barge_in" });
+    if (isAudioPlaying || replayingMode !== null) {
+      pauseTargetPhrase();
       return;
     }
     endCall();
@@ -659,7 +735,9 @@ export function App({
 
         <TargetPhraseCard
           phrases={targetPhrases}
+          replayingMode={replayingMode}
           onPlay={playTargetPhrase}
+          onPause={pauseTargetPhrase}
         />
 
         {showCaptions && (userLine || caption) && (
