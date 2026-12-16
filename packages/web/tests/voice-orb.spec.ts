@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  // Keep E2E deterministic and immune to external Google Fonts CDN stalls on CI runners
+  await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
+    route.fulfill({ status: 200, contentType: "text/css", body: "" })
+  );
+});
+
 test("pure Voice Orb (/) renders cleanly with zero console errors", async ({
   page,
 }) => {
@@ -9,7 +16,7 @@ test("pure Voice Orb (/) renders cleanly with zero console errors", async ({
     if (msg.type() === "error") errors.push(msg.text());
   });
 
-  await page.goto("/");
+  await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(
     page.getByRole("button", { name: "Start Hindi voice call" })
   ).toBeVisible();
@@ -25,7 +32,7 @@ test("Testing Canvas (?canvas=1) runs full mocked PCM voice turn with zero API k
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
 
-  await page.goto("/?canvas=1");
+  await page.goto("/?canvas=1", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Testing Canvas")).toBeVisible();
 
   // Start mocked call (animated orb button uses force: true so CSS breathe doesn't delay stability)
