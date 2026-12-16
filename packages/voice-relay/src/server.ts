@@ -9,6 +9,7 @@ import {
   VOICE_RELAY_PORT,
 } from "@hinditutor/contracts";
 import { ClauseChunker } from "./clause-chunker.js";
+import { resolveSessionMode } from "./access-mode.js";
 import { loadLearnerMemory } from "./memory-store.js";
 import { buildVoiceSystemPrompt } from "./prompt.js";
 import { transcribeWithSarvam } from "./sarvam-stt.js";
@@ -79,6 +80,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  const { isGuest: isGuestHttp } = resolveSessionMode(req);
 
   if (url.pathname === "/health") {
     const brief = loadCallBrief();
@@ -98,6 +100,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === "PUT") {
+      if (isGuestHttp) {
+        sendJson(res, 403, { error: "Owner access required" });
+        return;
+      }
       try {
         const patch = (await readJsonBody(req)) as Partial<CallBrief>;
         const updated = saveCallBrief(patch);
@@ -112,17 +118,29 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url.pathname === "/api/memory" && req.method === "GET") {
+    if (isGuestHttp) {
+      sendJson(res, 403, { error: "Owner access required" });
+      return;
+    }
     sendJson(res, 200, loadLearnerMemory());
     return;
   }
 
   if (url.pathname === "/api/sessions" && req.method === "GET") {
+    if (isGuestHttp) {
+      sendJson(res, 403, { error: "Owner access required" });
+      return;
+    }
     const limit = Number(url.searchParams.get("limit")) || 10;
     sendJson(res, 200, { sessions: listSessions(limit) });
     return;
   }
 
   if (url.pathname === "/api/sessions/latest" && req.method === "GET") {
+    if (isGuestHttp) {
+      sendJson(res, 403, { error: "Owner access required" });
+      return;
+    }
     const sessionId = url.searchParams.get("sessionId");
     const maxTurns = Number(url.searchParams.get("maxTurns")) || 40;
     const targetId = sessionId || listSessions(1)[0]?.sessionId;
@@ -169,7 +187,13 @@ const server = http.createServer(async (req, res) => {
 
 const wss = new WebSocketServer({ server });
 
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, req) => {
+  const { isGuest, userLogin } = resolveSessionMode(req);
+  if (isGuest) {
+    console.log(
+      `[voice-relay] guest session connected (${userLogin || "guest-flag"}) — memory & Mochi disabled`
+    );
+  }
   let sessionId = makeSessionId();
   let brief: CallBrief = loadCallBrief();
   let history: LlmMessage[] = [];
@@ -179,7 +203,7 @@ wss.on("connection", (ws) => {
   let activeTts: BulbulWsSession | null = null;
 
   const triggerDistillOnce = () => {
-    if (distilledThisSession || history.length < 2) return;
+    if (isGuest || distilledThisSession || history.length < 2) return;
     distilledThisSession = true;
     const { turns } = readSessionTurns(sessionId);
     if (turns.length >= 2) {
@@ -228,16 +252,18 @@ wss.on("connection", (ws) => {
 
     const userTurnId = `u-${Date.now()}`;
     history.push({ role: "user", content: userText });
-    appendSessionTurn(
-      {
-        id: userTurnId,
-        sessionId,
-        role: "user",
-        text: userText,
-        timestamp: new Date().toISOString(),
-      },
-      brief.title
-    );
+    if (!isGuest) {
+      appendSessionTurn(
+        {
+          id: userTurnId,
+          sessionId,
+          role: "user",
+          text: userText,
+          timestamp: new Date().toISOString(),
+        },
+        brief.title
+      );
+    }
     sendEvent(ws, { type: "user_transcript", turnId: userTurnId, text: userText });
 
     const assistantTurnId = `a-${Date.now()}`;
@@ -288,11 +314,12 @@ wss.on("connection", (ws) => {
 
     try {
       const chunker = new ClauseChunker();
-      const memory = loadLearnerMemory();
-      const systemPrompt = buildVoiceSystemPrompt(brief, {
-        memory,
-        previousTurns,
-      });
+      const systemPrompt = isGuest
+        ? buildVoiceSystemPrompt(brief)
+        : buildVoiceSystemPrompt(brief, {
+            memory: loadLearnerMemory(),
+            previousTurns,
+          });
 
       for await (const delta of streamTutorReply({
         provider: brief.llmProvider,
@@ -330,23 +357,25 @@ wss.on("connection", (ws) => {
         const cleanFinal = fullText.trim();
         if (cleanFinal) {
           history.push({ role: "assistant", content: cleanFinal });
-          appendSessionTurn(
-            {
-              id: assistantTurnId,
-              sessionId,
-              role: "assistant",
-              text: cleanFinal,
-              timestamp: new Date().toISOString(),
-              latencyMs: firstAudioLatencyMs,
-              timings: {
-                sttMs,
-                llmFirstTokenMs,
-                ttsFirstAudioMs,
-                totalFirstAudioMs: firstAudioLatencyMs,
+          if (!isGuest) {
+            appendSessionTurn(
+              {
+                id: assistantTurnId,
+                sessionId,
+                role: "assistant",
+                text: cleanFinal,
+                timestamp: new Date().toISOString(),
+                latencyMs: firstAudioLatencyMs,
+                timings: {
+                  sttMs,
+                  llmFirstTokenMs,
+                  ttsFirstAudioMs,
+                  totalFirstAudioMs: firstAudioLatencyMs,
+                },
               },
-            },
-            brief.title
-          );
+              brief.title
+            );
+          }
         }
 
         sendEvent(ws, {
@@ -380,19 +409,24 @@ wss.on("connection", (ws) => {
         brief = loadCallBrief();
         distilledThisSession = false;
         sessionId = parsed.sessionId || makeSessionId();
-        const existing = readSessionTurns(sessionId);
-        history = existing.turns.map((t) => ({ role: t.role, content: t.text }));
+        if (isGuest) {
+          history = [];
+          previousTurns = [];
+        } else {
+          const existing = readSessionTurns(sessionId);
+          history = existing.turns.map((t) => ({ role: t.role, content: t.text }));
 
-        // Load closing turns of the most recent prior session so "continue from where we left off" works immediately
-        const recent = listSessions(2).find((s) => s.sessionId !== sessionId && s.turnCount > 0);
-        previousTurns = recent
-          ? readSessionTurns(recent.sessionId)
-              .turns.slice(-6)
-              .map((t) => ({ role: t.role, text: t.text }))
-          : [];
+          // Load closing turns of the most recent prior session so "continue from where we left off" works immediately
+          const recent = listSessions(2).find((s) => s.sessionId !== sessionId && s.turnCount > 0);
+          previousTurns = recent
+            ? readSessionTurns(recent.sessionId)
+                .turns.slice(-6)
+                .map((t) => ({ role: t.role, text: t.text }))
+            : [];
 
-        // Pull latest Mochi flashcard reviews in the background (Mochi -> Vaani)
-        void syncMochiIntoLearnerMemory().catch(() => {});
+          // Pull latest Mochi flashcard reviews in the background (Mochi -> Vaani)
+          void syncMochiIntoLearnerMemory().catch(() => {});
+        }
 
         sendEvent(ws, { type: "call_ready", sessionId, brief });
         sendEvent(ws, { type: "state", state: "listening" });

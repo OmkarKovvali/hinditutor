@@ -19,7 +19,12 @@ type CallState = "idle" | "listening" | "transcribing" | "thinking" | "speaking"
 
 function getRelayUrl(): string {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/ws`;
+  const params = new URLSearchParams(window.location.search);
+  const guestQuery =
+    params.get("guest") === "1" || params.get("guest") === "true"
+      ? "?guest=1"
+      : "";
+  return `${proto}//${window.location.host}/ws${guestQuery}`;
 }
 
 async function blobToBase64(blob: Blob): Promise<string> {
