@@ -3,6 +3,7 @@ import {
   CallBrief,
   ClientToRelayEvent,
   RelayToClientEventSchema,
+  TargetHindiPhrase,
 } from "@hinditutor/contracts";
 import {
   Captions,
@@ -10,6 +11,7 @@ import {
   Mic,
   Phone,
   PhoneOff,
+  Play,
   Send,
   Volume2,
 } from "lucide-react";
@@ -56,6 +58,102 @@ export interface AppProps {
   externalInjectRef?: React.MutableRefObject<((text: string) => void) | null>;
 }
 
+interface TargetPhraseCardProps {
+  phrases: TargetHindiPhrase[];
+  onPlay: (text: string, rate: number) => void;
+}
+
+function TargetPhraseCard({ phrases, onPlay }: TargetPhraseCardProps) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [showRomanized, setShowRomanized] = useState(false);
+
+  useEffect(() => {
+    setActiveIndex(0);
+    setShowRomanized(false);
+  }, [phrases]);
+
+  if (phrases.length === 0) return null;
+
+  const safeIndex = Math.min(activeIndex, phrases.length - 1);
+  const phrase = phrases[safeIndex];
+
+  const selectPhrase = (index: number) => {
+    setActiveIndex(index);
+    setShowRomanized(false);
+  };
+
+  return (
+    <section className="phrase-card" aria-label="Target Hindi phrase">
+      <div className="phrase-card__topline">
+        <p className="phrase-card__eyebrow">Your phrase</p>
+
+        <div className="phrase-card__tools">
+          {phrases.length > 1 && (
+            <div className="phrase-switcher" aria-label="Choose target phrase">
+              {phrases.map((_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  aria-label={`Show phrase ${index + 1}`}
+                  aria-pressed={safeIndex === index}
+                  className="phrase-switcher__button"
+                  onClick={() => selectPhrase(index)}
+                >
+                  {index + 1}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {phrase.hinglish && (
+            <button
+              type="button"
+              className="romanization-toggle"
+              aria-pressed={showRomanized}
+              aria-label="Toggle Romanized Hindi"
+              onClick={() => setShowRomanized((visible) => !visible)}
+            >
+              Aa
+            </button>
+          )}
+        </div>
+      </div>
+
+      <p className="phrase-card__hindi" lang="hi">
+        {phrase.devanagari}
+      </p>
+
+      {phrase.hinglish && showRomanized && (
+        <p className="phrase-card__romanized">{phrase.hinglish}</p>
+      )}
+
+      <div className="phrase-card__actions">
+        <button
+          type="button"
+          className="phrase-play phrase-play--primary"
+          onClick={() => onPlay(phrase.devanagari, 1)}
+          aria-label="Play target phrase"
+        >
+          <span className="phrase-play__icon">
+            <Play aria-hidden="true" />
+          </span>
+          <span>Play</span>
+        </button>
+
+        <button
+          type="button"
+          className="phrase-play phrase-play--slow"
+          onClick={() => onPlay(phrase.devanagari, 0.75)}
+          aria-label="Play target phrase slowly at 0.75 speed"
+        >
+          <Volume2 aria-hidden="true" />
+          <span>0.75×</span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function App({
   socketFactory,
   vadPauseMs = 2400,
@@ -70,7 +168,8 @@ export function App({
   const [sessionId, setSessionId] = useState<string>("");
   const [caption, setCaption] = useState<string>("");
   const [userLine, setUserLine] = useState<string>("");
-  const [showCaptions, setShowCaptions] = useState(true);
+  const [targetPhrases, setTargetPhrases] = useState<TargetHindiPhrase[]>([]);
+  const [showCaptions, setShowCaptions] = useState(false);
   const [showTextBox, setShowTextBox] = useState(false);
   const [textInput, setTextInput] = useState("");
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -282,6 +381,7 @@ export function App({
     setError(null);
     setCaption("");
     setUserLine("");
+    setTargetPhrases([]);
     setLatencyMs(null);
 
     try {
@@ -330,6 +430,9 @@ export function App({
             audioQueueRef.current?.enqueue(evt.audioBase64, evt.mimeType);
           } else if (evt.type === "turn_complete") {
             setCaption(evt.fullText);
+            if (evt.targetPhrases && evt.targetPhrases.length > 0) {
+              setTargetPhrases(evt.targetPhrases);
+            }
             if (evt.firstAudioLatencyMs !== undefined) {
               setLatencyMs(evt.firstAudioLatencyMs);
             }
@@ -424,6 +527,16 @@ export function App({
     ? "Vaani is speaking — tap orb to interrupt"
     : "Listening — speak Hindi or ask in English";
 
+  const playTargetPhrase = useCallback(
+    (text: string, rate: number) => {
+      if (!inCallRef.current) return;
+      audioQueueRef.current?.unlock();
+      audioQueueRef.current?.stopAndClear();
+      sendRelay({ type: "replay_phrase", text, pace: rate });
+    },
+    [sendRelay]
+  );
+
   const handleOrbClick = () => {
     if (!inCall) {
       void startCall();
@@ -438,191 +551,217 @@ export function App({
   };
 
   return (
-    <div
-      className={`flex flex-col items-center justify-between bg-[#FAF7F2] px-6 py-6 text-[#1C1917] ${
-        embedded ? "h-full min-h-[560px] rounded-2xl border border-[#E7DFD3] shadow-sm" : "min-h-screen"
-      }`}
-    >
-      {/* Top Minimal Status Strip */}
-      <header className="flex w-full max-w-xl items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#D95D39] font-hindi text-base font-bold text-white">
+    <div className={`vaani-shell ${embedded ? "vaani-shell--embedded" : ""}`}>
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand__seal" aria-hidden="true">
             वा
           </div>
+
           <div>
-            <p className="text-sm font-bold tracking-tight">
-              Vaani <span className="font-hindi font-semibold text-[#D95D39]">वाणी</span>
+            <p className="brand__name">
+              Vaani <span lang="hi">वाणी</span>
             </p>
-            <p className="text-[11px] text-[#78716C]">
-              {brief ? `${brief.title} · ${brief.speaker}` : "Agent-driven Hindi voice"}
+            <p className="brand__context">
+              {brief
+                ? `${brief.title} · ${brief.speaker}`
+                : "Your Hindi voice tutor"}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="topbar__actions">
           {latencyMs !== null && (
-            <span className="rounded-full bg-[#EDF6F0] px-2.5 py-1 text-[11px] font-semibold text-[#2D6A4F]">
-              {latencyMs} ms
-            </span>
+            <span className="latency">{latencyMs} ms</span>
           )}
+
           <button
             type="button"
+            className="utility-button"
             onClick={() => void audioQueueRef.current?.playTestChime()}
-            className="inline-flex items-center gap-1 rounded-full border border-[#E7DFD3] bg-white px-2.5 py-1 text-xs font-medium text-[#57534E] hover:bg-[#F5EFE6]"
             title="Play a short chime to verify speakers are unlocked"
           >
-            <Volume2 className="h-3.5 w-3.5" />
+            <Volume2 aria-hidden="true" />
             <span>Test</span>
           </button>
+
           <button
             type="button"
-            onClick={() => setShowCaptions((c) => !c)}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-              showCaptions
-                ? "border-[#1C1917] bg-[#1C1917] text-white"
-                : "border-[#E7DFD3] bg-white text-[#57534E]"
+            className={`utility-button ${
+              showCaptions ? "utility-button--active" : ""
             }`}
-            title="Toggle live captions"
+            aria-pressed={showCaptions}
+            onClick={() => setShowCaptions((visible) => !visible)}
+            title="Toggle coaching transcript"
           >
-            <Captions className="h-3.5 w-3.5" />
+            <Captions aria-hidden="true" />
             <span>CC</span>
           </button>
         </div>
       </header>
 
-      {/* Center Voice Orb */}
-      <main className="flex w-full max-w-lg flex-col items-center justify-center gap-8 py-8">
-        <div className="relative flex items-center justify-center">
-          {inCall && (
-            <div
-              className="pointer-events-none absolute h-52 w-52 rounded-full bg-[#D95D39]/15 blur-xl transition-transform duration-100"
-              style={{ transform: `scale(${orbScale + 0.15})` }}
-            />
-          )}
-
-          <button
-            type="button"
-            onClick={handleOrbClick}
-            aria-label={
-              !inCall
-                ? "Start Hindi voice call"
-                : effectiveState === "speaking"
-                ? "Interrupt Vaani"
-                : "End Hindi voice call"
-            }
-            className={`relative flex h-44 w-44 items-center justify-center rounded-full shadow-xl transition-all duration-200 active:scale-95 ${
-              !inCall
-                ? "animate-orb-breathe bg-gradient-to-br from-[#E26D47] to-[#C24523] text-white hover:shadow-2xl"
-                : effectiveState === "speaking"
-                ? "bg-gradient-to-br from-[#2D6A4F] to-[#1B4332] text-white"
-                : "bg-gradient-to-br from-[#D95D39] to-[#B43E1D] text-white"
-            }`}
-            style={{ transform: `scale(${orbScale})` }}
+      <main className="voice-stage">
+        <section className="orb-section" aria-live="polite">
+          <div
+            className="orb-system"
+            data-state={inCall ? effectiveState : "idle"}
           >
-            {!inCall ? (
-              <Phone className="h-12 w-12" />
-            ) : effectiveState === "speaking" ? (
-              <Volume2 className="h-12 w-12 animate-pulse" />
-            ) : (
-              <Mic className="h-12 w-12" />
-            )}
-          </button>
-        </div>
+            <div
+              className="voice-halo"
+              style={{
+                transform:
+                  effectiveState === "listening"
+                    ? `scale(${1 + volume * 0.42})`
+                    : undefined,
+              }}
+            />
 
-        <div className="space-y-3 text-center">
-          <p className="text-sm font-semibold text-[#44403C]">{statusLabel}</p>
-
-          {showCaptions && (userLine || caption) && (
-            <div className="mx-auto max-w-md space-y-1.5 rounded-2xl border border-[#E7DFD3] bg-white/90 px-5 py-3.5 shadow-xs">
-              {userLine && (
-                <p className="font-hindi text-xs text-[#78716C]">
-                  You: {userLine}
-                </p>
-              )}
-              {caption && (
-                <p className="font-hindi text-base font-medium leading-relaxed text-[#1C1917]">
-                  {caption}
-                </p>
-              )}
+            <div className="thinking-orbit" aria-hidden="true">
+              <span />
             </div>
-          )}
 
-          {error && (
-            <p className="mx-auto max-w-md rounded-xl border border-[#F2C6B6] bg-[#FFF3EE] px-3.5 py-2 text-xs text-[#9A3412]">
-              {error}
+            <button
+              type="button"
+              className="voice-orb"
+              onClick={handleOrbClick}
+              aria-label={
+                !inCall
+                  ? "Start Hindi voice call"
+                  : effectiveState === "speaking"
+                    ? "Interrupt Vaani"
+                    : "End Hindi voice call"
+              }
+              style={{ transform: `scale(${orbScale})` }}
+            >
+              <span className="voice-orb__grain" aria-hidden="true" />
+
+              {!inCall ? (
+                <Phone aria-hidden="true" />
+              ) : effectiveState === "speaking" ? (
+                <Volume2 aria-hidden="true" />
+              ) : (
+                <Mic aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          <div className="voice-status">
+            <p className="voice-status__label">{statusLabel}</p>
+            <p className="voice-status__hint">
+              {!inCall
+                ? "Tap the orb to start speaking Hindi or ask in English."
+                : effectiveState === "listening"
+                  ? "Speak naturally. Pause when you finish."
+                  : "Stay with the phrase — tap Play anytime to rehear it."}
             </p>
-          )}
-        </div>
+          </div>
+        </section>
+
+        <TargetPhraseCard
+          phrases={targetPhrases}
+          onPlay={playTargetPhrase}
+        />
+
+        {showCaptions && (userLine || caption) && (
+          <section className="transcript" aria-label="Coaching transcript">
+            <p className="transcript__label">Live coaching</p>
+
+            {userLine && (
+              <div className="transcript__turn">
+                <span>You</span>
+                <p lang="hi">{userLine}</p>
+              </div>
+            )}
+
+            {caption && (
+              <div className="transcript__turn transcript__turn--vaani">
+                <span>Vaani</span>
+                <p lang="hi">{caption}</p>
+              </div>
+            )}
+          </section>
+        )}
+
+        {error && (
+          <p className="error-message" role="alert">
+            {error}
+          </p>
+        )}
       </main>
 
-      {/* Bottom Minimal Controls */}
-      <footer className="flex w-full max-w-xl flex-col items-center gap-3">
+      <footer className="call-dock">
         {showTextBox && inCall && (
-          <form
-            onSubmit={handleSendText}
-            className="flex w-full max-w-md items-center gap-2"
-          >
+          <form className="text-drawer" onSubmit={handleSendText}>
+            <label className="sr-only" htmlFor="vaani-text-input">
+              Type a message to Vaani
+            </label>
+
             <input
+              id="vaani-text-input"
               type="text"
               value={textInput}
-              onChange={(e) => setTextInput(e.target.value)}
-              placeholder="Type Hindi or ask in English (e.g. 'how do I say...')"
-              className="flex-1 rounded-xl border border-[#E7DFD3] bg-white px-3.5 py-2 text-sm outline-none focus:border-[#D95D39]"
+              onChange={(event) => setTextInput(event.target.value)}
+              placeholder="Type Hindi or ask in English…"
             />
+
             <button
               type="submit"
+              aria-label="Send typed message"
               disabled={!textInput.trim()}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1C1917] text-white disabled:opacity-40"
             >
-              <Send className="h-4 w-4" />
+              <Send aria-hidden="true" />
             </button>
           </form>
         )}
 
-        <div className="flex items-center gap-3">
-          {inCall && (
-            <>
-              {isUserSpeaking && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    speechActiveRef.current = false;
-                    setIsUserSpeaking(false);
-                    silenceSinceRef.current = null;
-                    if (
-                      recorderRef.current &&
-                      recorderRef.current.state === "recording"
-                    ) {
-                      recorderRef.current.stop();
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#D95D39] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#C34E2C]"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>Send now</span>
-                </button>
-              )}
+        {inCall && (
+          <div className="call-controls">
+            {isUserSpeaking && (
               <button
                 type="button"
-                onClick={() => setShowTextBox((s) => !s)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#E7DFD3] bg-white px-3.5 py-2 text-xs font-medium text-[#57534E] hover:bg-[#F5EFE6]"
-              >
-                <Keyboard className="h-3.5 w-3.5" />
-                <span>{showTextBox ? "Hide text" : "Type"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={endCall}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#1C1917] px-4 py-2 text-xs font-semibold text-white hover:bg-[#332E2B]"
-              >
-                <PhoneOff className="h-3.5 w-3.5" />
-                <span>End Call</span>
-              </button>
-            </>
-          )}
-        </div>
+                className="dock-button dock-button--send"
+                onClick={() => {
+                  speechActiveRef.current = false;
+                  setIsUserSpeaking(false);
+                  silenceSinceRef.current = null;
 
-        <p className="text-[11px] text-[#A8A29E]">
+                  if (
+                    recorderRef.current &&
+                    recorderRef.current.state === "recording"
+                  ) {
+                    recorderRef.current.stop();
+                  }
+                }}
+              >
+                <Send aria-hidden="true" />
+                <span>Send now</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={`dock-button ${
+                showTextBox ? "dock-button--selected" : ""
+              }`}
+              aria-pressed={showTextBox}
+              onClick={() => setShowTextBox((visible) => !visible)}
+            >
+              <Keyboard aria-hidden="true" />
+              <span>{showTextBox ? "Close" : "Type"}</span>
+            </button>
+
+            <button
+              type="button"
+              className="dock-button dock-button--end"
+              onClick={endCall}
+            >
+              <PhoneOff aria-hidden="true" />
+              <span>End Call</span>
+            </button>
+          </div>
+        )}
+
+        <p className="session-note">
           {sessionId
             ? `Session ${sessionId} · Synced live to your agent via MCP`
             : "All memory, drills & reviews live in your agent via MCP"}

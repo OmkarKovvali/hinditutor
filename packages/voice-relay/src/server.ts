@@ -10,6 +10,7 @@ import {
 } from "@hinditutor/contracts";
 import { ClauseChunker } from "./clause-chunker.js";
 import { resolveSessionMode } from "./access-mode.js";
+import { extractTargetHindiPhrases } from "./hindi-phrases.js";
 import { loadLearnerMemory } from "./memory-store.js";
 import { buildVoiceSystemPrompt } from "./prompt.js";
 import { transcribeWithSarvam } from "./sarvam-stt.js";
@@ -383,6 +384,7 @@ wss.on("connection", (ws, req) => {
           turnId: assistantTurnId,
           fullText: cleanFinal,
           firstAudioLatencyMs,
+          targetPhrases: extractTargetHindiPhrases(cleanFinal),
         });
         sendEvent(ws, { type: "state", state: "listening" });
       }
@@ -449,6 +451,64 @@ wss.on("connection", (ws, req) => {
 
       if (parsed.type === "user_text") {
         await runAssistantTurn(parsed.text.trim(), Date.now());
+        return;
+      }
+
+      if (parsed.type === "replay_phrase") {
+        cancelInFlight();
+        const sarvamKey = process.env.SARVAM_API_KEY || "";
+        if (!sarvamKey) {
+          sendEvent(ws, { type: "error", message: "SARVAM_API_KEY is not set" });
+          return;
+        }
+        const phrase = parsed.text.trim();
+        if (!phrase) return;
+
+        const replayTurnId = `r-${Date.now()}`;
+        const replayStartMs = Date.now();
+        let chunkIndex = 0;
+        let firstAudioLatencyMs: number | undefined;
+        const abort = new AbortController();
+        activeAbort = abort;
+
+        const tts = new BulbulWsSession({
+          apiKey: sarvamKey,
+          model: brief.ttsModel,
+          speaker: brief.speaker,
+          pace: parsed.pace ?? brief.pace,
+          onAudioChunk: (audioBase64, mimeType) => {
+            if (abort.signal.aborted) return;
+            if (firstAudioLatencyMs === undefined) {
+              firstAudioLatencyMs = Date.now() - replayStartMs;
+              sendEvent(ws, { type: "state", state: "speaking" });
+            }
+            sendEvent(ws, {
+              type: "audio_chunk",
+              turnId: replayTurnId,
+              chunkIndex: chunkIndex++,
+              audioBase64,
+              mimeType,
+              firstAudioLatencyMs: chunkIndex === 1 ? firstAudioLatencyMs : undefined,
+            });
+          },
+          onError: (err) => {
+            if (!abort.signal.aborted) {
+              sendEvent(ws, { type: "error", message: err.message });
+            }
+          },
+        });
+        activeTts = tts;
+
+        try {
+          await tts.sendText(phrase);
+          await tts.flushAndWait();
+        } finally {
+          if (activeAbort === abort) activeAbort = null;
+          if (activeTts === tts) activeTts = null;
+          if (!abort.signal.aborted) {
+            sendEvent(ws, { type: "state", state: "listening" });
+          }
+        }
         return;
       }
 

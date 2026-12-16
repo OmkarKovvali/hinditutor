@@ -109,6 +109,12 @@ export const DEFAULT_LEARNER_MEMORY: LearnerMemory = LearnerMemorySchema.parse(
   {}
 );
 
+export const TargetHindiPhraseSchema = z.object({
+  devanagari: z.string().min(1),
+  hinglish: z.string().default(""),
+});
+export type TargetHindiPhrase = z.infer<typeof TargetHindiPhraseSchema>;
+
 // WebSocket events: Web Orb -> Voice Relay
 export const ClientToRelayEventSchema = z.discriminatedUnion("type", [
   z.object({
@@ -123,6 +129,11 @@ export const ClientToRelayEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("user_text"),
     text: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal("replay_phrase"),
+    text: z.string().min(1),
+    pace: z.number().min(0.5).max(1.5).optional(),
   }),
   z.object({
     type: z.literal("barge_in"),
@@ -168,6 +179,7 @@ export const RelayToClientEventSchema = z.discriminatedUnion("type", [
     turnId: z.string(),
     fullText: z.string(),
     firstAudioLatencyMs: z.number().optional(),
+    targetPhrases: z.array(TargetHindiPhraseSchema).optional(),
   }),
   z.object({
     type: z.literal("barge_in_ack"),

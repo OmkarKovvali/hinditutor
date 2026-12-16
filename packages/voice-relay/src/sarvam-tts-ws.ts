@@ -24,6 +24,7 @@ export class BulbulWsSession {
   private restQueue: Promise<void> = Promise.resolve();
   private completionResolver: (() => void) | null = null;
   private completionPromise: Promise<void>;
+  private lastAudioAtMs = 0;
 
   constructor(private readonly opts: BulbulStreamOptions) {
     this.completionPromise = new Promise((resolve) => {
@@ -88,6 +89,7 @@ export class BulbulWsSession {
             data?: { audio?: string; event_type?: string; message?: string };
           };
           if (msg.type === "audio" && msg.data?.audio) {
+            this.lastAudioAtMs = Date.now();
             this.opts.onAudioChunk(msg.data.audio, "audio/pcm;rate=24000");
           } else if (msg.type === "event" && msg.data?.event_type === "final") {
             this.finish();
@@ -143,11 +145,19 @@ export class BulbulWsSession {
 
     if (wsOk && !this.fallbackMode && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "flush" }));
-      // Wait for completion event or safety timeout
-      await Promise.race([
-        this.completionPromise,
-        new Promise<void>((r) => setTimeout(r, 8000)),
-      ]);
+      // Wait for completion event, only timing out if audio stream goes idle for >10s (never cut off long active replies!)
+      const idleTimeout = new Promise<void>((resolve) => {
+        const check = setInterval(() => {
+          const ref = this.lastAudioAtMs || Date.now();
+          if (this.aborted || Date.now() - ref > 10000) {
+            clearInterval(check);
+            resolve();
+          }
+        }, 500);
+        void this.completionPromise.then(() => clearInterval(check));
+      });
+      this.lastAudioAtMs = Date.now();
+      await Promise.race([this.completionPromise, idleTimeout]);
       try {
         this.ws.close();
       } catch {

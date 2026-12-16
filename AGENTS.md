@@ -31,7 +31,7 @@ Do NOT add scenario pickers, phrasebook sidebars, chat history UIs, or `localSto
 
 ## 5. Rules Learned From Real APIs (Do Not Break)
 - **Sarvam Chat:** use `sarvam-105b-conversations` (NOT `sarvam-m` [deprecated] or `sarvam-105b` [reasoning model]).
-- **Anthropic Chat:** use `claude-haiku-5-5` (do NOT pass `temperature` — deprecated on Claude 5.5).
+- **Anthropic Chat:** use `claude-haiku-5-5` with `thinking: { type: "disabled" }` and `max_tokens: 1500` (do NOT pass `temperature` — deprecated on Claude 5.5; leaving thinking enabled causes 4s+ lag and mid-sentence `max_tokens` cutoffs on long Hindi sentences).
 - **Sarvam STT:** use `saaras:v4`, `language_code: "unknown"`, `mode: "codemix"`. Always normalize browser `audio/webm;codecs=opus` to 16kHz mono `audio/wav` via `toSarvamWav()`.
 - **Sarvam TTS WS:** send `config` first with `output_audio_codec: "linear16"` and `speech_sample_rate: 24000` (NOT `mp3`), then `text` chunks, then `flush`.
 - **Voice Relay env loading:** use `--env-file-if-exists=../../.env.local` so cloud/Blaxel sandboxes boot cleanly without a local `.env.local`.

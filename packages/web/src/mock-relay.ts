@@ -78,6 +78,27 @@ export class MockVoiceSocket {
       return;
     }
 
+    if (evt.type === "replay_phrase") {
+      this.clearPending();
+      const turnId = `r-${Date.now()}`;
+      const pcm = makeSamplePcmBase64(0.35, evt.pace && evt.pace < 0.9 ? 392 : 523);
+      this.emit({ type: "state", state: "speaking" });
+      this.emit({
+        type: "audio_chunk",
+        turnId,
+        chunkIndex: 0,
+        audioBase64: pcm,
+        mimeType: "audio/pcm;rate=24000",
+        firstAudioLatencyMs: 140,
+      });
+      this.timers.push(
+        window.setTimeout(() => {
+          this.emit({ type: "state", state: "listening" });
+        }, 200)
+      );
+      return;
+    }
+
     if (evt.type === "user_text" || evt.type === "user_audio") {
       const text =
         evt.type === "user_text"
@@ -122,6 +143,20 @@ export class MockVoiceSocket {
         }, 140)
       );
 
+      const targetPhrases = text.toLowerCase().includes("traffic")
+        ? [
+            {
+              devanagari: "मैं ट्रैफ़िक में फँस गया था।",
+              hinglish: "main traifik mein phans gaya tha.",
+            },
+          ]
+        : [
+            {
+              devanagari: "अच्छा, तो आज का दिन कैसा रहा?",
+              hinglish: "achha, to aaj ka din kaisa raha?",
+            },
+          ];
+
       this.timers.push(
         window.setTimeout(() => {
           this.emit({
@@ -129,6 +164,7 @@ export class MockVoiceSocket {
             turnId,
             fullText: reply,
             firstAudioLatencyMs: 380,
+            targetPhrases,
           });
           this.emit({ type: "state", state: "listening" });
         }, 280)

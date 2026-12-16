@@ -46,12 +46,21 @@ test("Testing Canvas (?canvas=1) runs full mocked PCM voice turn with zero API k
     .getByRole("button", { name: /Ask in English/i })
     .click();
 
-  // Verify bilingual reply caption + latency pill + wire log appear cleanly
+  // Verify Devanagari Target Phrase Card appears with CC off (recall-first) + instant Play & Aa toggle work
   await expect(page.getByText(/मैं ट्रैफ़िक में फँस गया था/)).toBeVisible({
     timeout: 5000,
   });
   await expect(page.getByText("380 ms")).toBeVisible();
   await expect(page.getByText("← audio_chunk")).toBeVisible();
+
+  // Romanized Hinglish is hidden by default until Aa is tapped
+  await expect(page.getByText(/main traifik mein/i)).not.toBeVisible();
+  await page.getByRole("button", { name: "Toggle Romanized Hindi" }).click();
+  await expect(page.getByText(/main traifik mein/i)).toBeVisible();
+
+  // Clicking Play sends direct replay_phrase without LLM round-trip
+  await page.getByRole("button", { name: "Play target phrase", exact: true }).click();
+  await expect(page.getByText("→ replay_phrase")).toBeVisible({ timeout: 3000 });
 
   await page.screenshot({ path: "test-results/canvas-speaking.png" });
   expect(errors).toEqual([]);
