@@ -58,16 +58,14 @@ test("Testing Canvas (?canvas=1) runs full mocked PCM voice turn with zero API k
   await page.getByRole("button", { name: "Toggle Romanized Hindi" }).click();
   await expect(page.getByText(/main traifik mein/i)).toBeVisible();
 
-  // Clicking Play immediately flips to Pause and sends direct replay_phrase without LLM round-trip
+  // Clicking Play immediately flips to Pause using local cached WAV audio (zero WebSocket replay round-trip!)
   await page.getByRole("button", { name: "Play target phrase", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause target phrase", exact: true })).toBeVisible();
-  await expect(page.getByText("→ replay_phrase")).toBeVisible({ timeout: 3000 });
 
   await page.screenshot({ path: "test-results/canvas-speaking.png" });
 
-  // Clicking Pause cleanly interrupts replay and restores Play
+  // Clicking Pause cleanly stops local audio and restores Play
   await page.getByRole("button", { name: "Pause target phrase", exact: true }).click();
   await expect(page.getByRole("button", { name: "Play target phrase", exact: true })).toBeVisible();
-  await expect(page.getByText("→ barge_in")).toBeVisible({ timeout: 3000 });
   expect(errors).toEqual([]);
 });

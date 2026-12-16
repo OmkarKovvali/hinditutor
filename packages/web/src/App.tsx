@@ -31,6 +31,36 @@ function getRelayUrl(): string {
   return `${proto}//${window.location.host}/ws${guestQuery}`;
 }
 
+function makeSilentWavBlobUrl(durationSec = 0.6): string {
+  const sampleRate = 24000;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const dataSize = numSamples * 2;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const v = new DataView(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  v.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true);
+  v.setUint32(28, sampleRate * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  writeStr(36, "data");
+  v.setUint32(40, dataSize, true);
+  for (let i = 0; i < numSamples; i++) {
+    const env = Math.min(1, i / 400, (numSamples - i) / 400);
+    const val = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.16 * env;
+    v.setInt16(44 + i * 2, Math.round(val * 32767), true);
+  }
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+
 async function blobToBase64(blob: Blob): Promise<string> {
   const buf = await blob.arrayBuffer();
   let binary = "";
@@ -213,6 +243,11 @@ export function App({
   const wsRef = useRef<VoiceSocketLike | null>(null);
   const audioQueueRef = useRef<StreamingAudioQueue | null>(null);
   const playbackGateRef = useRef<PlaybackGate>(new PlaybackGate());
+  const phraseAudioRef = useRef<HTMLAudioElement | null>(null);
+  const phraseClipCacheRef = useRef<Map<string, string>>(new Map());
+  const phraseInflightRef = useRef<Map<string, Promise<string>>>(new Map());
+  const replayingModeRef = useRef<ReplayMode>(null);
+  const briefRef = useRef<CallBrief | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -225,16 +260,86 @@ export function App({
   const silenceSinceRef = useRef<number | null>(null);
   const [isUserSpeaking, setIsUserSpeaking] = useState(false);
 
+  const stopPhraseAudio = useCallback(() => {
+    const el = phraseAudioRef.current;
+    if (el) {
+      el.pause();
+      el.currentTime = 0;
+    }
+    replayingModeRef.current = null;
+    setReplayingMode(null);
+  }, []);
+
+  const ensurePhraseClipUrl = useCallback(
+    async (rawText: string): Promise<string> => {
+      const text = rawText.trim();
+      const cached = phraseClipCacheRef.current.get(text);
+      if (cached) return cached;
+
+      const pending = phraseInflightRef.current.get(text);
+      if (pending) return pending;
+
+      const task = (async () => {
+        // Offline Testing Canvas uses a local synthesized WAV clip with zero network calls
+        if (socketFactory) {
+          const url = makeSilentWavBlobUrl(0.65);
+          phraseClipCacheRef.current.set(text, url);
+          return url;
+        }
+        const res = await fetch("/api/phrase-audio", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            speaker: briefRef.current?.speaker,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Phrase audio unavailable (${res.status})`);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        phraseClipCacheRef.current.set(text, url);
+        return url;
+      })().finally(() => {
+        phraseInflightRef.current.delete(text);
+      });
+
+      phraseInflightRef.current.set(text, task);
+      return task;
+    },
+    [socketFactory]
+  );
+
+  useEffect(() => {
+    const audioEl = new Audio();
+    audioEl.preload = "auto";
+    audioEl.onended = () => {
+      replayingModeRef.current = null;
+      setReplayingMode(null);
+    };
+    audioEl.onerror = () => {
+      replayingModeRef.current = null;
+      setReplayingMode(null);
+    };
+    phraseAudioRef.current = audioEl;
+
+    return () => {
+      audioEl.pause();
+      phraseAudioRef.current = null;
+      for (const url of phraseClipCacheRef.current.values()) {
+        URL.revokeObjectURL(url);
+      }
+      phraseClipCacheRef.current.clear();
+    };
+  }, []);
+
   useEffect(() => {
     audioQueueRef.current = new StreamingAudioQueue((playing) => {
       speakingRef.current = playing;
       setIsAudioPlaying(playing);
       if (!playing) {
         playbackGateRef.current.markPlaybackFinished();
-        if (!playbackGateRef.current.isAwaitingReplayAudio()) {
-          setReplayingMode(null);
-          setCallState((prev) => (prev === "speaking" ? "listening" : prev));
-        }
       }
     });
     return () => {
@@ -349,9 +454,8 @@ export function App({
       const now = Date.now();
       const isLoud = rms > 0.032;
 
-      // Pause mic VAD while Vaani or phrase replay is active/pending so speaker echo never self-cancels audio.
-      // User can tap the green orb or Pause button anytime to interrupt immediately.
-      if (speakingRef.current || playbackGateRef.current.isReplayInProgress()) {
+      // Pause mic VAD while Vaani or local phrase clip is playing so speaker audio never triggers VAD.
+      if (speakingRef.current || replayingModeRef.current !== null) {
         if (speechActiveRef.current) {
           speechActiveRef.current = false;
           setIsUserSpeaking(false);
@@ -408,7 +512,7 @@ export function App({
     inCallRef.current = false;
     setInCall(false);
     setCallState("idle");
-    setReplayingMode(null);
+    stopPhraseAudio();
     playbackGateRef.current.reset();
     audioQueueRef.current?.stopAndClear();
     stopMicPipeline();
@@ -426,7 +530,7 @@ export function App({
     setCaption("");
     setUserLine("");
     setTargetPhrases([]);
-    setReplayingMode(null);
+    stopPhraseAudio();
     setLatencyMs(null);
     playbackGateRef.current.reset();
 
@@ -461,6 +565,7 @@ export function App({
           const evt = RelayToClientEventSchema.parse(JSON.parse(e.data));
           if (evt.type === "call_ready") {
             setSessionId(evt.sessionId);
+            briefRef.current = evt.brief;
             setBrief(evt.brief);
           } else if (evt.type === "state") {
             if (playbackGateRef.current.shouldAcceptState(evt.state)) {
@@ -470,9 +575,7 @@ export function App({
             setUserLine(evt.text);
             setCaption("");
           } else if (evt.type === "assistant_text_delta") {
-            if (!playbackGateRef.current.isAwaitingReplayAudio()) {
-              setCaption(evt.fullText);
-            }
+            setCaption(evt.fullText);
           } else if (evt.type === "audio_chunk") {
             if (!playbackGateRef.current.shouldAcceptAudio(evt.turnId)) {
               return;
@@ -482,23 +585,20 @@ export function App({
             }
             audioQueueRef.current?.enqueue(evt.audioBase64, evt.mimeType);
           } else if (evt.type === "turn_complete") {
-            if (playbackGateRef.current.isAwaitingReplayAudio()) {
-              return;
-            }
             setCaption(evt.fullText);
             if (evt.targetPhrases && evt.targetPhrases.length > 0) {
               setTargetPhrases(evt.targetPhrases);
+              // Pre-fetch each target phrase WAV silently in the background for 0ms Play/Pause!
+              for (const p of evt.targetPhrases) {
+                void ensurePhraseClipUrl(p.devanagari).catch(() => {});
+              }
             }
             if (evt.firstAudioLatencyMs !== undefined) {
               setLatencyMs(evt.firstAudioLatencyMs);
             }
           } else if (evt.type === "barge_in_ack") {
-            if (!playbackGateRef.current.isAwaitingReplayAudio()) {
-              audioQueueRef.current?.stopAndClear();
-            }
+            audioQueueRef.current?.stopAndClear();
           } else if (evt.type === "error") {
-            setReplayingMode(null);
-            playbackGateRef.current.interruptActiveTurn();
             setError(evt.message);
           }
         } catch {
@@ -551,23 +651,23 @@ export function App({
     if (!externalInjectRef) return;
     externalInjectRef.current = (text: string) => {
       if (!inCallRef.current) return;
+      stopPhraseAudio();
       playbackGateRef.current.interruptActiveTurn();
-      setReplayingMode(null);
       audioQueueRef.current?.stopAndClear();
       sendRelay({ type: "user_text", text });
     };
     return () => {
       externalInjectRef.current = null;
     };
-  }, [externalInjectRef, sendRelay]);
+  }, [externalInjectRef, sendRelay, stopPhraseAudio]);
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = textInput.trim();
     if (!cleaned || !inCall) return;
     setTextInput("");
+    stopPhraseAudio();
     playbackGateRef.current.interruptActiveTurn();
-    setReplayingMode(null);
     audioQueueRef.current?.stopAndClear();
     sendRelay({ type: "user_text", text: cleaned });
   };
@@ -593,25 +693,52 @@ export function App({
     : "Listening — speak Hindi or ask in English";
 
   const pauseTargetPhrase = useCallback(() => {
-    playbackGateRef.current.interruptActiveTurn();
-    setReplayingMode(null);
-    audioQueueRef.current?.stopAndClear();
-    sendRelay({ type: "barge_in" });
-    setCallState("listening");
-  }, [sendRelay]);
+    stopPhraseAudio();
+  }, [stopPhraseAudio]);
 
   const playTargetPhrase = useCallback(
-    (text: string, rate: number) => {
-      if (!inCallRef.current) return;
-      const turnId = `r-${Date.now()}`;
-      playbackGateRef.current.beginReplay(turnId);
-      setReplayingMode(rate < 1 ? "slow" : "normal");
-      setCallState("speaking");
-      audioQueueRef.current?.unlock();
-      audioQueueRef.current?.stopAndClear();
-      sendRelay({ type: "replay_phrase", text, pace: rate, turnId });
+    async (text: string, rate: number) => {
+      const mode: ReplayMode = rate < 1 ? "slow" : "normal";
+
+      // If Vaani is mid-sentence, cleanly silence her once via barge_in without touching the phrase player
+      if (speakingRef.current || callState === "speaking") {
+        playbackGateRef.current.interruptActiveTurn();
+        audioQueueRef.current?.stopAndClear();
+        if (inCallRef.current) {
+          sendRelay({ type: "barge_in" });
+        }
+      }
+
+      // Immediately flip Play -> Pause (0ms tactile feedback) and pause mic VAD
+      replayingModeRef.current = mode;
+      setReplayingMode(mode);
+
+      try {
+        const clipUrl = await ensurePhraseClipUrl(text);
+        // Guard in case user already hit Pause while clip was still fetching
+        if (replayingModeRef.current !== mode) return;
+        const el = phraseAudioRef.current;
+        if (!el) return;
+        el.pause();
+        if (el.src !== clipUrl) {
+          el.src = clipUrl;
+        }
+        el.currentTime = 0;
+        el.playbackRate = rate;
+        (el as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch =
+          true;
+        await el.play();
+      } catch (err) {
+        if (replayingModeRef.current === mode) {
+          replayingModeRef.current = null;
+          setReplayingMode(null);
+        }
+        setError(
+          err instanceof Error ? err.message : "Could not play phrase audio"
+        );
+      }
     },
-    [sendRelay]
+    [callState, ensurePhraseClipUrl, sendRelay]
   );
 
   const handleOrbClick = () => {
@@ -619,8 +746,15 @@ export function App({
       void startCall();
       return;
     }
-    if (isAudioPlaying || replayingMode !== null) {
-      pauseTargetPhrase();
+    if (replayingModeRef.current !== null) {
+      stopPhraseAudio();
+      return;
+    }
+    if (isAudioPlaying) {
+      playbackGateRef.current.interruptActiveTurn();
+      audioQueueRef.current?.stopAndClear();
+      sendRelay({ type: "barge_in" });
+      setCallState("listening");
       return;
     }
     endCall();

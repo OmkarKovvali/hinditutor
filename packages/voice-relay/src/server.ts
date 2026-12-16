@@ -12,6 +12,10 @@ import { ClauseChunker } from "./clause-chunker.js";
 import { resolveSessionMode } from "./access-mode.js";
 import { extractTargetHindiPhrases } from "./hindi-phrases.js";
 import { loadLearnerMemory } from "./memory-store.js";
+import {
+  PhraseAudioCache,
+  synthesizeSarvamPhraseWav,
+} from "./phrase-audio-cache.js";
 import { buildVoiceSystemPrompt } from "./prompt.js";
 import { transcribeWithSarvam } from "./sarvam-stt.js";
 import { BulbulWsSession } from "./sarvam-tts-ws.js";
@@ -69,6 +73,15 @@ function makeSessionId(): string {
   return `call-${stamp}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+const phraseAudioCache = new PhraseAudioCache((text, speaker) => {
+  const apiKey = process.env.SARVAM_API_KEY || "";
+  if (!apiKey) {
+    return Promise.reject(new Error("SARVAM_API_KEY is not set"));
+  }
+  const brief = loadCallBrief();
+  return synthesizeSarvamPhraseWav(text, speaker, brief.ttsModel, apiKey);
+}, 100);
+
 const server = http.createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
@@ -116,6 +129,32 @@ const server = http.createServer(async (req, res) => {
       }
       return;
     }
+  }
+
+  if (url.pathname === "/api/phrase-audio" && req.method === "POST") {
+    try {
+      const body = (await readJsonBody(req)) as { text?: string; speaker?: string };
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text) {
+        sendJson(res, 400, { error: "Missing text" });
+        return;
+      }
+      const speaker =
+        (typeof body.speaker === "string" && body.speaker.trim()) ||
+        loadCallBrief().speaker;
+      const wav = await phraseAudioCache.getOrCreate(text, speaker);
+      res.writeHead(200, {
+        "Content-Type": "audio/wav",
+        "Content-Length": String(wav.length),
+        "Cache-Control": "private, max-age=3600",
+      });
+      res.end(wav);
+    } catch (err) {
+      sendJson(res, 502, {
+        error: err instanceof Error ? err.message : "Failed to synthesize phrase audio",
+      });
+    }
+    return;
   }
 
   if (url.pathname === "/api/memory" && req.method === "GET") {
