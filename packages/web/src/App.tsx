@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { StreamingAudioQueue } from "./audio-queue";
 import { PlaybackGate } from "./playback-gate";
+import { SandOrb } from "./SandOrb";
+import { useTimeOfDay } from "./time-of-day";
 
 type CallState = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
 
@@ -99,6 +101,43 @@ interface TargetPhraseCardProps {
   onPause: () => void;
 }
 
+function Landscape() {
+  return (
+    <div className="landscape" aria-hidden="true">
+      <div className="landscape__light" />
+      <div className="landscape__stars" />
+
+      <svg
+        className="landscape__dunes"
+        viewBox="0 0 1440 520"
+        preserveAspectRatio="none"
+        focusable="false"
+      >
+        <path
+          className="dune-far"
+          d="M 0 140 C 125 112 210 55 340 80 C 475 105 535 177 675 159 C 830 139 905 56 1030 76 C 1180 100 1280 155 1440 78 L 1440 520 L 0 520 Z"
+        />
+        <path
+          className="dune-near"
+          d="M 0 210 C 120 152 210 170 335 215 C 490 271 635 285 785 221 C 928 161 1070 127 1180 156 C 1310 188 1370 220 1440 204 L 1440 520 L 0 520 Z"
+        />
+        <path
+          className="dune-ground"
+          d="M 0 302 C 165 234 318 260 475 319 C 670 391 820 388 1002 306 C 1170 231 1294 226 1440 253 L 1440 520 L 0 520 Z"
+        />
+        <path
+          d="M 0 302 C 165 234 318 260 475 319 C 670 391 820 388 1002 306 C 1170 231 1294 226 1440 253"
+          fill="none"
+          stroke="#FFF4D8"
+          strokeOpacity="0.17"
+          strokeWidth="1.5"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    </div>
+  );
+}
+
 function TargetPhraseCard({
   phrases,
   replayingMode,
@@ -121,18 +160,24 @@ function TargetPhraseCard({
   const isSlowPlaying = replayingMode === "slow";
 
   const selectPhrase = (index: number) => {
+    if (index === safeIndex) return;
+    if (replayingMode !== null) {
+      onPause();
+    }
     setActiveIndex(index);
     setShowRomanized(false);
   };
 
   return (
     <section className="phrase-card" aria-label="Target Hindi phrase">
-      <div className="phrase-card__topline">
-        <p className="phrase-card__eyebrow">Your phrase</p>
-
-        <div className="phrase-card__tools">
+      {(phrases.length > 1 || phrase.hinglish) && (
+        <div className="phrase-card__topline">
           {phrases.length > 1 && (
-            <div className="phrase-switcher" aria-label="Choose target phrase">
+            <div
+              className="phrase-switcher"
+              role="group"
+              aria-label="Choose target phrase"
+            >
               {phrases.map((_, index) => (
                 <button
                   key={index}
@@ -160,14 +205,16 @@ function TargetPhraseCard({
             </button>
           )}
         </div>
-      </div>
+      )}
 
-      <p className="phrase-card__hindi" lang="hi">
+      <p className="phrase-card__hindi" lang="hi" aria-live="polite">
         {phrase.devanagari}
       </p>
 
-      {phrase.hinglish && showRomanized && (
-        <p className="phrase-card__romanized">{phrase.hinglish}</p>
+      {showRomanized && phrase.hinglish && (
+        <p className="phrase-card__romanized" lang="hi-Latn">
+          {phrase.hinglish}
+        </p>
       )}
 
       <div className="phrase-card__actions">
@@ -182,13 +229,11 @@ function TargetPhraseCard({
             isNormalPlaying ? "Pause target phrase" : "Play target phrase"
           }
         >
-          <span className="phrase-play__icon">
-            {isNormalPlaying ? (
-              <Pause aria-hidden="true" />
-            ) : (
-              <Play aria-hidden="true" />
-            )}
-          </span>
+          {isNormalPlaying ? (
+            <Pause aria-hidden="true" />
+          ) : (
+            <Play aria-hidden="true" />
+          )}
           <span>{isNormalPlaying ? "Pause" : "Play"}</span>
         </button>
 
@@ -239,6 +284,7 @@ export function App({
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [volume, setVolume] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const skyStyle = useTimeOfDay();
 
   const wsRef = useRef<VoiceSocketLike | null>(null);
   const audioQueueRef = useRef<StreamingAudioQueue | null>(null);
@@ -675,22 +721,35 @@ export function App({
   const effectiveState: CallState =
     isAudioPlaying || replayingMode !== null ? "speaking" : callState;
 
-  const orbScale =
-    effectiveState === "listening"
-      ? 1 + volume * 0.24
-      : effectiveState === "speaking"
-      ? 1.06
-      : 1;
+  const visualState: CallState =
+    replayingMode !== null
+      ? "speaking"
+      : inCall
+        ? effectiveState
+        : "idle";
 
-  const statusLabel = !inCall
-    ? "Tap the orb or press Space to talk"
-    : effectiveState === "transcribing"
-    ? "Hearing you…"
-    : effectiveState === "thinking"
-    ? "Thinking…"
-    : effectiveState === "speaking"
-    ? "Vaani is speaking — tap orb to interrupt"
-    : "Listening — speak Hindi or ask in English";
+  const statusLabel =
+    replayingMode === "slow"
+      ? "Playing slowly"
+      : replayingMode === "normal"
+        ? "Playing your phrase"
+        : !inCall
+          ? "Tap to speak Hindi"
+          : effectiveState === "transcribing"
+            ? "Hearing you…"
+            : effectiveState === "thinking"
+              ? "Thinking…"
+              : isAudioPlaying
+                ? "Speaking · Tap to interrupt"
+                : effectiveState === "speaking"
+                  ? "Preparing to speak…"
+                  : "Listening";
+
+  const orbActionLabel = !inCall
+    ? "Start Hindi voice call"
+    : replayingMode !== null || isAudioPlaying
+      ? "Interrupt Vaani"
+      : "End Hindi voice call";
 
   const pauseTargetPhrase = useCallback(() => {
     stopPhraseAudio();
@@ -761,23 +820,32 @@ export function App({
   };
 
   return (
-    <div className={`vaani-shell ${embedded ? "vaani-shell--embedded" : ""}`}>
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand__seal" aria-hidden="true">
-            वा
-          </div>
+    <div
+      className={`vaani-shell ${embedded ? "vaani-shell--embedded" : ""}`}
+      style={skyStyle}
+    >
+      <Landscape />
 
-          <div>
-            <p className="brand__name">
-              Vaani <span lang="hi">वाणी</span>
-            </p>
-            <p className="brand__context">
-              {brief
-                ? `${brief.title} · ${brief.speaker}`
-                : "Your Hindi voice tutor"}
-            </p>
-          </div>
+      <header className="topbar">
+        <div
+          className="brand"
+          title={
+            brief
+              ? `${brief.title} · ${brief.speaker}`
+              : "Your Hindi voice tutor"
+          }
+        >
+          <span className="brand__hindi" lang="hi">
+            वाणी
+          </span>
+
+          <span className="brand__name">Vaani</span>
+
+          <span className="sr-only">
+            {brief
+              ? `${brief.title} · ${brief.speaker}`
+              : "Your Hindi voice tutor"}
+          </span>
         </div>
 
         <div className="topbar__actions">
@@ -797,9 +865,7 @@ export function App({
 
           <button
             type="button"
-            className={`utility-button ${
-              showCaptions ? "utility-button--active" : ""
-            }`}
+            className="utility-button"
             aria-pressed={showCaptions}
             onClick={() => setShowCaptions((visible) => !visible)}
             title="Toggle coaching transcript"
@@ -811,59 +877,45 @@ export function App({
       </header>
 
       <main className="voice-stage">
-        <section className="orb-section" aria-live="polite">
-          <div
-            className="orb-system"
-            data-state={inCall ? effectiveState : "idle"}
-          >
-            <div
-              className="voice-halo"
-              style={{
-                transform:
-                  effectiveState === "listening"
-                    ? `scale(${1 + volume * 0.42})`
-                    : undefined,
-              }}
-            />
-
-            <div className="thinking-orbit" aria-hidden="true">
-              <span />
-            </div>
-
+        <section className="orb-section" aria-label="Voice conversation">
+          <div className="orb-system" data-state={visualState}>
             <button
               type="button"
               className="voice-orb"
               onClick={handleOrbClick}
-              aria-label={
-                !inCall
-                  ? "Start Hindi voice call"
-                  : effectiveState === "speaking"
-                    ? "Interrupt Vaani"
-                    : "End Hindi voice call"
-              }
-              style={{ transform: `scale(${orbScale})` }}
+              aria-label={orbActionLabel}
+              aria-describedby="vaani-voice-status"
             >
-              <span className="voice-orb__grain" aria-hidden="true" />
-
-              {!inCall ? (
-                <Phone aria-hidden="true" />
-              ) : effectiveState === "speaking" ? (
-                <Volume2 aria-hidden="true" />
-              ) : (
-                <Mic aria-hidden="true" />
-              )}
+              <SandOrb
+                state={visualState}
+                volume={volume}
+                slow={replayingMode === "slow"}
+              />
             </button>
           </div>
 
-          <div className="voice-status">
+          <div
+            className="voice-status"
+            id="vaani-voice-status"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {visualState === "speaking" ? (
+              <Volume2 aria-hidden="true" />
+            ) : !inCall ? (
+              <Phone aria-hidden="true" />
+            ) : (
+              <Mic aria-hidden="true" />
+            )}
+
             <p className="voice-status__label">{statusLabel}</p>
-            <p className="voice-status__hint">
-              {!inCall
-                ? "Tap the orb to start speaking Hindi or ask in English."
-                : effectiveState === "listening"
-                  ? "Speak naturally. Pause when you finish."
-                  : "Stay with the phrase — tap Play anytime to rehear it."}
-            </p>
+
+            {!inCall && (
+              <span className="sr-only">
+                Press Space to start a call. Speak Hindi or ask in English.
+              </span>
+            )}
           </div>
         </section>
 
@@ -876,8 +928,6 @@ export function App({
 
         {showCaptions && (userLine || caption) && (
           <section className="transcript" aria-label="Coaching transcript">
-            <p className="transcript__label">Live coaching</p>
-
             {userLine && (
               <div className="transcript__turn">
                 <span>You</span>
@@ -973,10 +1023,10 @@ export function App({
           </div>
         )}
 
-        <p className="session-note">
+        <p className="sr-only">
           {sessionId
             ? `Session ${sessionId} · Synced live to your agent via MCP`
-            : "All memory, drills & reviews live in your agent via MCP"}
+            : "All memory, drills and reviews live in your agent via MCP"}
         </p>
       </footer>
     </div>
